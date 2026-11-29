@@ -29,6 +29,7 @@ from PySide6.QtGui import (
     QBrush,
     QColor,
     QFont,
+    QIcon,
     QKeySequence,
     QPainter,
     QPalette,
@@ -77,10 +78,15 @@ from PySide6.QtWidgets import (
 from kurrentscholar import __version__
 from kurrentscholar.annotations import (
     HIGHLIGHT_COLOR,
+    HIGHLIGHT_COLORS,
     TAG_COLORS,
+    HighlightSpan,
     TagSpan,
     annotated_html,
     custom_tag_color,
+    highlight_color,
+    highlight_name,
+    highlight_spans,
     tag_color,
     tag_label_html,
     tag_spans,
@@ -123,12 +129,16 @@ TAG_COLOR_PROPERTY = QTextFormat.UserProperty + 2
 HIGHLIGHT_PROPERTY = QTextFormat.UserProperty + 3
 NEEDS_REVIEW_ROLE = Qt.UserRole + 1
 LINE_HTML_ROLE = Qt.UserRole + 2
-CONFIDENCE_COLORS = {
-    "moderate": "#FFF0C2",
-    "high_uncertainty": "#F7D8C4",
-    "very_high_uncertainty": "#F2B8B5",
-    "unavailable": "#E5E8EB",
+# A small dot per listed line. Whole-row colors looked like markings on the entire line and
+# hid the word-level tags and highlights, which are now the only colors inside the text.
+CONFIDENCE_DOTS = {
+    "higher": "#5BA36B",
+    "moderate": "#E0A400",
+    "high_uncertainty": "#E8772E",
+    "very_high_uncertainty": "#D2433A",
+    "unavailable": "#9AA2AB",
 }
+VERIFIED_COLOR = "#2E8B57"
 # Qt maps "Ctrl" to the Command key on macOS. Shortcuts avoid keys that are reserved
 # by macOS (Cmd+Space), need Fn on Mac keyboards (F-keys), or need Shift on German
 # layouts ("="). The first sequence is shown in menus and tooltips; later ones are
@@ -246,73 +256,124 @@ class LineItemDelegate(QStyledItemDelegate):
 
 
 class TranscriptionEditor(QTextEdit):
-    """Line editor that names tags on hover and keeps tags on the words they were given to.
+    """Line editor that keeps tags and highlights on exactly the words they were given to.
 
-    Qt gives newly typed text the format of the character before the caret, so typing
-    right after a tagged name would silently extend the tag to the next word.
+    Qt gives newly typed text the format of the neighbouring character, so typing next to a
+    tagged or highlighted word would silently extend the mark. Here new text is part of a
+    mark only when it is typed inside it (the same mark on both sides of the caret).
     """
 
     context_menu_extender = None  # callable(menu, cursor) installed by the main window
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self.cursorPositionChanged.connect(self._end_tag_at_caret)
+        # Pasted rich text would bring colors and underlines without the tag or highlight
+        # behind them: visible formatting that is never saved and cannot be explained.
+        self.setAcceptRichText(False)
+        self.cursorPositionChanged.connect(self._end_marks_at_caret)
+
+    def _char_format(self, position: int) -> QTextCharFormat | None:
+        """Format of the character starting at position (None at a line end)."""
+
+        document = self.document()
+        if position < 0:
+            return None
+        block = document.findBlock(position)
+        if not block.isValid() or position >= block.position() + block.length() - 1:
+            return None
+        cursor = QTextCursor(document)
+        cursor.setPosition(position)
+        cursor.setPosition(position + 1, QTextCursor.KeepAnchor)
+        return cursor.charFormat()
 
     @staticmethod
-    def _tag_at(cursor: QTextCursor) -> str | None:
-        formatting = cursor.charFormat()
-        return str(formatting.property(TAG_PROPERTY)) if formatting.hasProperty(TAG_PROPERTY) else None
+    def _value(formatting: QTextCharFormat | None, prop: int) -> object:
+        if formatting is None or not formatting.hasProperty(prop):
+            return None
+        return formatting.property(prop)
 
-    def _end_tag_at_caret(self) -> None:
+    def _end_marks_at_caret(self) -> None:
         cursor = self.textCursor()
         if cursor.hasSelection():
             return
-        label = self._tag_at(cursor)
-        if label is None:
-            return
-        following = QTextCursor(cursor)
-        if not following.atBlockEnd():
-            following.movePosition(QTextCursor.NextCharacter)
-            if self._tag_at(following) == label:
-                return  # inside the tagged words: corrections stay part of the tag
-        self.setCurrentCharFormat(untagged_format(cursor.charFormat()))
+        position = cursor.position()
+        before = None if cursor.atBlockStart() else self._char_format(position - 1)
+        after = self._char_format(position)
+        current = cursor.charFormat()
+        result = QTextCharFormat(current)
+        changed = False
+        for prop in (TAG_PROPERTY, HIGHLIGHT_PROPERTY):
+            inside = (
+                self._value(before, prop) is not None
+                and self._value(before, prop) == self._value(after, prop)
+            )
+            if current.hasProperty(prop) and not inside:
+                result = untagged_format(result) if prop == TAG_PROPERTY else unhighlighted_format(result)
+                changed = True
+        if changed:
+            self.setCurrentCharFormat(result)
+
+    @staticmethod
+    def _inserts_text(event) -> bool:
+        if not event.text() or not event.text().isprintable():
+            return False
+        modifiers = event.modifiers()
+        # Ctrl (Cmd on macOS) combinations are commands such as copy; Ctrl+Alt is AltGr.
+        command = bool(modifiers & Qt.ControlModifier) and not modifiers & Qt.AltModifier
+        return not command and not modifiers & Qt.MetaModifier
+
+    def _prepare_for_text(self) -> None:
+        cursor = self.textCursor()
+        if cursor.hasSelection():
+            # Replace the selection in two steps so the new text follows the rule above
+            # instead of inheriting the format of the removed words.
+            cursor.removeSelectedText()
+            self.setTextCursor(cursor)
+        self._end_marks_at_caret()
 
     # Re-placing the caret without moving it resets the insertion format without a
     # cursorPositionChanged signal, so every way of inserting text checks again.
     def keyPressEvent(self, event) -> None:
-        if event.text() and event.text().isprintable():
-            self._end_tag_at_caret()
+        if self._inserts_text(event):
+            self._prepare_for_text()
         super().keyPressEvent(event)
 
     def inputMethodEvent(self, event) -> None:
         if event.commitString():
-            self._end_tag_at_caret()
+            self._prepare_for_text()
         super().inputMethodEvent(event)
 
     def insertFromMimeData(self, source) -> None:
-        self._end_tag_at_caret()
+        self._prepare_for_text()
         super().insertFromMimeData(source)
 
     def insertPlainText(self, text: str) -> None:
-        self._end_tag_at_caret()
+        self._prepare_for_text()
         super().insertPlainText(text)
 
     def prepare_insertion(self) -> None:
-        self._end_tag_at_caret()
+        self._prepare_for_text()
 
-    def tag_under(self, position) -> str | None:
+    def marks_under(self, position) -> list[str]:
+        """Names of the tag and highlight under a viewport position."""
+
         cursor = self.cursorForPosition(position)
-        label = self._tag_at(cursor)
-        if label is None and not cursor.atBlockEnd():
-            cursor.movePosition(QTextCursor.NextCharacter)
-            label = self._tag_at(cursor)
-        return label
+        point = cursor.position()
+        formatting = self._char_format(point) or (None if point == 0 else self._char_format(point - 1))
+        names = []
+        label = self._value(formatting, TAG_PROPERTY)
+        if label is not None:
+            names.append(f"Tag: {label}")
+        color = self._value(formatting, HIGHLIGHT_PROPERTY)
+        if color is not None:
+            names.append(f"Highlight: {highlight_name(highlight_color(color))}")
+        return names
 
     def viewportEvent(self, event) -> bool:
         if event.type() == QEvent.ToolTip:
-            label = self.tag_under(event.pos())
-            if label:
-                QToolTip.showText(event.globalPos(), f"Tag: {label}", self.viewport())
+            names = self.marks_under(event.pos())
+            if names:
+                QToolTip.showText(event.globalPos(), "\n".join(names), self.viewport())
             else:
                 QToolTip.hideText()
                 event.ignore()
@@ -338,7 +399,7 @@ class TranscriptionEditor(QTextEdit):
 
 
 def untagged_format(formatting: QTextCharFormat) -> QTextCharFormat:
-    """Copy a character format without its tag (a highlight underneath stays visible)."""
+    """Copy a character format without its tag (a highlight underneath becomes visible)."""
 
     result = QTextCharFormat(formatting)
     result.clearProperty(TAG_PROPERTY)
@@ -346,8 +407,18 @@ def untagged_format(formatting: QTextCharFormat) -> QTextCharFormat:
     result.setFontUnderline(False)
     result.clearProperty(QTextFormat.TextUnderlineColor)
     if result.hasProperty(HIGHLIGHT_PROPERTY):
-        result.setBackground(QColor(HIGHLIGHT_COLOR))
+        result.setBackground(QColor(highlight_color(result.property(HIGHLIGHT_PROPERTY))))
     else:
+        result.clearBackground()
+    return result
+
+
+def unhighlighted_format(formatting: QTextCharFormat) -> QTextCharFormat:
+    """Copy a character format without its highlight (a tag keeps its own color)."""
+
+    result = QTextCharFormat(formatting)
+    result.clearProperty(HIGHLIGHT_PROPERTY)
+    if not result.hasProperty(TAG_PROPERTY):
         result.clearBackground()
     return result
 
@@ -361,6 +432,12 @@ def tag_format(label: str, color: str) -> QTextCharFormat:
     formatting.setProperty(TAG_PROPERTY, label)
     formatting.setProperty(TAG_COLOR_PROPERTY, color)
     return formatting
+
+
+def color_icon(color: str) -> QIcon:
+    pixmap = QPixmap(14, 14)
+    pixmap.fill(QColor(color))
+    return QIcon(pixmap)
 
 
 class ProcessingWorker(QObject):
@@ -585,6 +662,7 @@ class MainWindow(QMainWindow):
         self.show_reading_order = QSettings().value("view/reading_order", True, type=bool)
         self._tag_overview: TagOverviewDialog | None = None
         self._last_tag_label: str | None = None
+        self._highlight_color = HIGHLIGHT_COLOR
         self.actions: dict[str, QAction] = {}
         self._overlays: list[QGraphicsPolygonItem] = []
         self._build_ui()
@@ -634,9 +712,18 @@ class MainWindow(QMainWindow):
         self.subscript_button.setCheckable(True)
         self.subscript_button.setToolTip(f"Subscript ({shortcut_text(SHORTCUTS['subscript'][0])})")
         self.subscript_button.clicked.connect(lambda: self._toggle_vertical_format("subscript"))
-        highlight = QPushButton("Highlight")
-        highlight.setToolTip("Highlight the selected text")
-        highlight.clicked.connect(self._highlight_selection)
+        highlight = QToolButton()
+        highlight.setText("Highlight")
+        highlight.setPopupMode(QToolButton.MenuButtonPopup)
+        highlight.setToolTip(
+            "Highlight the selected text or the word at the cursor; "
+            "the arrow chooses another color or removes a highlight"
+        )
+        highlight.clicked.connect(lambda: self._highlight_selection())
+        highlight_menu = QMenu(highlight)
+        self._fill_highlight_menu(highlight_menu)
+        highlight.setMenu(highlight_menu)
+        self.highlight_button = highlight
         tag = QPushButton("Tag…")
         tag.setToolTip(
             "Tag the selected text or the word at the cursor as a person, place, date, … "
@@ -691,6 +778,7 @@ class MainWindow(QMainWindow):
         self.tag_panel.linkActivated.connect(self._tag_panel_link)
         editor_layout.addWidget(self.tag_panel)
         self._editor_tags: list[TagSpan] = []
+        self._editor_highlights: list[HighlightSpan] = []
         self.editor.textChanged.connect(self._update_tag_panel)
         self.status_label = QLabel()
         self.status_label.setObjectName("contextStatus")
@@ -840,8 +928,8 @@ class MainWindow(QMainWindow):
                 "Drag the divider below the line list to resize the editor. Its formatting controls "
                 "support superscript, subscript, highlights, named tags, and historical special "
                 "characters. Tag a word as a person, place, date, … with Tag… or by right-clicking "
-                "it; the tag's name then appears beside the word, and Review > Tags in project "
-                "lists every tag. You can replay this tour later from Help > Tutorial.",
+                "it; the tag's name then appears beside the word, and Review > Tags and highlights "
+                "lists every tag and highlight. You can replay this tour later from Help > Tutorial.",
                 self._tutorial_targets.get("review"),
             ),
         ]
@@ -891,8 +979,8 @@ class MainWindow(QMainWindow):
         uncertain = action("Next uncertain line", self._next_uncertain, SHORTCUTS["next_uncertain"])
         evaluate = action("Evaluate corrections", self.evaluate_corrections)
         tag_overview = action(
-            "Tags in project…", self.show_tag_overview,
-            tip="List every tagged person, place, date, … and jump to it",
+            "Tags and highlights…", self.show_tag_overview,
+            tip="List every tag and highlight in the project and jump to it",
         )
         move_up = action(
             "Move line up", lambda: self._move_current_line(-1), SHORTCUTS["move_line_up"],
@@ -1966,19 +2054,67 @@ class MainWindow(QMainWindow):
         )
         self._schedule_autosave()
 
-    def _highlight_selection(self) -> None:
+    def _fill_highlight_menu(self, menu: QMenu) -> None:
+        for name, color in HIGHLIGHT_COLORS.items():
+            menu.addAction(
+                color_icon(color), name,
+                lambda _checked=False, value=color: self._highlight_selection(value),
+            )
+        menu.addSeparator()
+        menu.addAction("Remove highlight", self._remove_highlight_from_selection)
+
+    def _highlight_selection(self, color: str | None = None) -> None:
+        """Highlight (or recolor the highlight of) the selection or the word at the cursor."""
+
         cursor = self._format_cursor(select_word=True)
         if cursor is None or not cursor.hasSelection():
             self.statusBar().showMessage("Select text, or place the cursor inside a word, first.", 4_000)
             return
+        color = color or self._highlight_color
+        self._highlight_color = color
+        skipped = []
 
         def highlighted(formatting: QTextCharFormat) -> QTextCharFormat:
-            formatting.setProperty(HIGHLIGHT_PROPERTY, HIGHLIGHT_COLOR)
-            if not formatting.hasProperty(TAG_PROPERTY):  # a tag's color stays visible
-                formatting.setBackground(QColor(HIGHLIGHT_COLOR))
+            if formatting.hasProperty(TAG_PROPERTY):
+                # A tag's color identifies the tag; an invisible highlight underneath would
+                # only reappear unexpectedly once the tag is removed.
+                skipped.append(str(formatting.property(TAG_PROPERTY)))
+                return formatting
+            formatting.setProperty(HIGHLIGHT_PROPERTY, color)
+            formatting.setBackground(QColor(color))
             return formatting
 
         self._rewrite_formats(cursor.selectionStart(), cursor.selectionEnd(), highlighted)
+        if skipped:
+            self.statusBar().showMessage(
+                f"Tagged words keep their tag color ({', '.join(dict.fromkeys(skipped))}). "
+                "Remove the tag first to highlight them.",
+                6_000,
+            )
+        self._place_caret_after(cursor)
+
+    def _place_caret_after(self, cursor: QTextCursor) -> None:
+        """Show the result without a selection; typing continues unmarked after it."""
+
+        cursor.setPosition(cursor.selectionEnd())
+        self.editor.setTextCursor(cursor)
+        self.editor.setFocus()
+
+    def _remove_highlight_from_selection(self) -> None:
+        cursor = self._format_cursor(select_word=True)
+        if cursor is None or not cursor.hasSelection():
+            self.statusBar().showMessage("Select highlighted text, or place the cursor in it.", 4_000)
+            return
+        start, end = cursor.selectionStart(), cursor.selectionEnd()
+        # Remove every highlight the selection touches completely, not just its overlap.
+        for span in self._editor_highlights:
+            if span.start < end and start < span.end:
+                start, end = min(start, span.start), max(end, span.end)
+        self._strip_formats(start, end, tags=False, highlights=True, vertical=False)
+
+    def _remove_highlight(self, span: HighlightSpan) -> None:
+        self._strip_formats(span.start, span.end, tags=False, highlights=True, vertical=False)
+        self.statusBar().showMessage("Removed the highlight.", 3_000)
 
     def _project_tag_colors(self) -> dict[str, str]:
         """Labels already used in this project, with the color they were given."""
@@ -2039,11 +2175,7 @@ class MainWindow(QMainWindow):
 
         self._rewrite_formats(cursor.selectionStart(), cursor.selectionEnd(), retagged)
         self._last_tag_label = label
-        # Continue typing after the tagged words without extending the tag.
-        cursor.setPosition(cursor.selectionEnd())
-        self.editor.setTextCursor(cursor)
-        self.editor.setFocus()
-        self._schedule_autosave()
+        self._place_caret_after(cursor)
         self.statusBar().showMessage(f"Tagged as {label}.", 3_000)
 
     def _rewrite_formats(self, start: int, end: int, transform) -> None:
@@ -2079,12 +2211,10 @@ class MainWindow(QMainWindow):
         self, start: int, end: int, *, tags: bool, highlights: bool, vertical: bool
     ) -> None:
         def stripped(formatting: QTextCharFormat) -> QTextCharFormat:
+            if highlights:
+                formatting = unhighlighted_format(formatting)
             if tags:
                 formatting = untagged_format(formatting)
-            if highlights and formatting.hasProperty(HIGHLIGHT_PROPERTY):
-                formatting.clearProperty(HIGHLIGHT_PROPERTY)
-                if not formatting.hasProperty(TAG_PROPERTY):
-                    formatting.clearBackground()
             if vertical:
                 formatting.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignNormal)
             return formatting
@@ -2098,7 +2228,6 @@ class MainWindow(QMainWindow):
         self._strip_formats(
             cursor.selectionStart(), cursor.selectionEnd(), tags=True, highlights=True, vertical=True
         )
-        self.editor.setCurrentCharFormat(untagged_format(self.editor.currentCharFormat()))
         self.superscript_button.setChecked(False)
         self.subscript_button.setChecked(False)
 
@@ -2117,54 +2246,92 @@ class MainWindow(QMainWindow):
             tag_menu.addAction(label, lambda _checked=False, value=label: self._apply_tag(value))
         tag_menu.addSeparator()
         tag_menu.addAction("New tag…", self._tag_selection)
+        highlight_menu = menu.addMenu("Highlight")
+        for name, color in HIGHLIGHT_COLORS.items():
+            highlight_menu.addAction(
+                color_icon(color), name,
+                lambda _checked=False, value=color: self._highlight_selection(value),
+            )
         if cursor.hasSelection():
             start, end = cursor.selectionStart(), cursor.selectionEnd()
-            touched = [span for span in self._editor_tags if span.start < end and start < span.end]
+
+            def touches(span) -> bool:
+                return span.start < end and start < span.end
         else:
             position = cursor.position()
-            touched = [span for span in self._editor_tags if span.start <= position <= span.end]
-        for span in touched:
+
+            def touches(span) -> bool:
+                return span.start <= position <= span.end
+        for span in filter(touches, self._editor_tags):
             words = " ".join(span.text.split())
             menu.addAction(
                 f"Remove tag “{span.label}” from “{words}”",
                 lambda _checked=False, value=span: self._remove_tag(value),
             )
+        for span in filter(touches, self._editor_highlights):
+            words = " ".join(span.text.split())
+            menu.addAction(
+                color_icon(span.color), f"Remove highlight from “{words}”",
+                lambda _checked=False, value=span: self._remove_highlight(value),
+            )
 
     @Slot()
     def _update_tag_panel(self) -> None:
+        """List the edited line's tags and highlights in text order, each removable."""
+
         if not self.editor.isEnabled() or self.current_line_id is None:
             self._editor_tags = []
+            self._editor_highlights = []
             self.tag_panel.clear()
             return
-        self._editor_tags = tag_spans(self.editor.toPlainText(), self._collect_annotations())
-        if not self._editor_tags:
+        text = self.editor.toPlainText()
+        annotations = self._collect_annotations()
+        self._editor_tags = tag_spans(text, annotations)
+        self._editor_highlights = highlight_spans(text, annotations)
+        if not self._editor_tags and not self._editor_highlights:
             self.tag_panel.setText(
-                "No tags in this line. Select a word and choose <b>Tag…</b> "
-                f"({html.escape(shortcut_text(SHORTCUTS['tag'][0]))}) or right-click it."
+                "No tags or highlights in this line. Select a word, then choose <b>Tag…</b> "
+                f"({html.escape(shortcut_text(SHORTCUTS['tag'][0]))}) or <b>Highlight</b>, "
+                "or right-click it."
             )
             return
+        marks = [(span.start, "tag", index) for index, span in enumerate(self._editor_tags)]
+        marks += [(span.start, "highlight", index) for index, span in enumerate(self._editor_highlights)]
         entries = []
-        for index, span in enumerate(self._editor_tags):
-            words = html.escape(" ".join(span.text.split()))
+        for _start, kind, index in sorted(marks):
+            if kind == "tag":
+                span = self._editor_tags[index]
+                badge = tag_label_html(span.label, span.color) + "&nbsp;"
+                words = html.escape(" ".join(span.text.split()))
+            else:
+                span = self._editor_highlights[index]
+                badge = ""
+                words = (
+                    f'<span style="background-color:{span.color};">'
+                    f'{html.escape(" ".join(span.text.split()))}</span>'
+                )
             entries.append(
-                f'{tag_label_html(span.label, span.color)}&nbsp;'
-                f'<a href="select:{index}" style="color:#20252B; text-decoration:none;">{words}</a>'
-                f'&nbsp;<a href="remove:{index}" style="color:#9A6F6B; text-decoration:none;">✕</a>'
+                f'{badge}<a href="select:{kind}:{index}" style="color:#20252B; '
+                f'text-decoration:none;">{words}</a>&nbsp;<a href="remove:{kind}:{index}" '
+                'style="color:#9A6F6B; text-decoration:none;">✕</a>'
             )
-        self.tag_panel.setText("Tags: " + " &nbsp;&nbsp; ".join(entries))
-        self.tag_panel.setToolTip("Click tagged words to select them; ✕ removes that tag.")
+        self.tag_panel.setText("In this line: " + " &nbsp;&nbsp; ".join(entries))
+        self.tag_panel.setToolTip("Click marked words to select them; ✕ removes that tag or highlight.")
 
     @Slot(str)
     def _tag_panel_link(self, link: str) -> None:
-        kind, _separator, number = link.partition(":")
+        action, kind, number = (link.split(":") + ["", ""])[:3]
+        spans = self._editor_tags if kind == "tag" else self._editor_highlights
         try:
-            span = self._editor_tags[int(number)]
+            span = spans[int(number)]
         except (ValueError, IndexError):
             return
-        if kind == "remove":
-            self._remove_tag(span)
-        elif kind == "select":
+        if action == "select":
             self._select_editor_range(span.start, span.end)
+        elif kind == "tag":
+            self._remove_tag(span)
+        else:
+            self._remove_highlight(span)
 
     def _select_editor_range(self, start: int, end: int) -> None:
         length = len(self.editor.toPlainText())
@@ -2275,9 +2442,10 @@ class MainWindow(QMainWindow):
                 if isinstance(stored, str) and stored:
                     formatting.setProperty(TAG_COLOR_PROPERTY, stored)
             elif kind == "highlight":
-                color = str(annotation.get("color") or HIGHLIGHT_COLOR)
+                stored = annotation.get("color")
+                color = str(stored) if isinstance(stored, str) and stored else HIGHLIGHT_COLOR
                 formatting.setProperty(HIGHLIGHT_PROPERTY, color)
-                formatting.setBackground(QColor(color))
+                formatting.setBackground(QColor(highlight_color(color)))
             else:
                 continue
             cursor.mergeCharFormat(formatting)
@@ -2297,6 +2465,8 @@ class MainWindow(QMainWindow):
         self.editor.setCurrentCharFormat(QTextCharFormat())
         self.editor.setPlainText(line.display_text)
         self._apply_annotations(line.annotations)
+        # Loading the stored marks is not an edit: Undo must not strip them again.
+        self.editor.document().clearUndoRedoStacks()
         self.editor.setEnabled(True)
         self.editor.blockSignals(False)
         self.superscript_button.setChecked(False)
@@ -2348,16 +2518,28 @@ class MainWindow(QMainWindow):
         mark = "✓ " if verified else ""
         prefix = f"{line.position + 1:03d}  {mark}[{label.replace('_', ' ')}]  "
         item.setText(prefix + line.display_text)
+        if verified:
+            symbol = f'<span style="color:{VERIFIED_COLOR}; font-weight:700;">✓</span>'
+            status = "verified"
+        else:
+            symbol = f'<span style="color:{CONFIDENCE_DOTS.get(label, "#9AA2AB")};">●</span>'
+            status = label.replace("_", " ")
         # Rich rendering shows formatting and names each tag directly at its words.
         item.setData(
             LINE_HTML_ROLE,
-            f'<span style="color:#56616D;">{html.escape(prefix)}</span>'
+            f'{symbol} <span style="color:#7A858F; font-size:small;">'
+            f"{line.position + 1:03d} · {html.escape(status)}</span>&nbsp;&nbsp;"
             + annotated_html(line.display_text, line.annotations),
         )
         item.setData(NEEDS_REVIEW_ROLE, not verified and label != "higher")
-        color = CONFIDENCE_COLORS.get(label)
-        item.setBackground(QBrush(QColor(color)) if color else QBrush())
-        notes = []
+        notes_label = {
+            "higher": "Model score: higher confidence.",
+            "moderate": "Model score: moderate uncertainty.",
+            "high_uncertainty": "Model score: high uncertainty.",
+            "very_high_uncertainty": "Model score: very high uncertainty.",
+            "unavailable": "No model score available.",
+        }
+        notes = [] if verified else [notes_label.get(label, "")]
         if verified:
             notes.append("Manually verified.")
         if line.recognition_error:
@@ -2445,20 +2627,24 @@ class MainWindow(QMainWindow):
             self._error("No project is open", "Open a project first.")
             return
         self.save_current_edit()
-        entries = [
-            {
-                "label": span.label,
-                "text": " ".join(span.text.split()),
-                "color": span.color,
-                "page": line.page_number,
-                "line": line.position + 1,
-                "line_id": line.id,
-                "start": span.start,
-                "end": span.end,
-            }
-            for line in self.project.tagged_lines()
-            for span in tag_spans(line.display_text, line.annotations)
-        ]
+        entries = []
+        for line in self.project.marked_lines():
+            marks = [(span.label, span) for span in tag_spans(line.display_text, line.annotations)]
+            marks += [
+                (f"Highlight · {highlight_name(span.color)}", span)
+                for span in highlight_spans(line.display_text, line.annotations)
+            ]
+            for label, span in sorted(marks, key=lambda mark: mark[1].start):
+                entries.append({
+                    "label": label,
+                    "text": " ".join(span.text.split()),
+                    "color": span.color,
+                    "page": line.page_number,
+                    "line": line.position + 1,
+                    "line_id": line.id,
+                    "start": span.start,
+                    "end": span.end,
+                })
         if self._tag_overview:
             self._tag_overview.close()
         dialog = TagOverviewDialog(entries, self)

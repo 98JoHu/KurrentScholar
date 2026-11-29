@@ -13,7 +13,15 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-HIGHLIGHT_COLOR = "#FFF0A8"
+# Marker colors: stronger than the pale tag colors, so a highlight never reads as a tag.
+HIGHLIGHT_COLORS = {
+    "Yellow": "#FFE866",
+    "Green": "#AEEA9A",
+    "Blue": "#9FD3FF",
+    "Pink": "#FFB3D1",
+    "Orange": "#FFC680",
+}
+HIGHLIGHT_COLOR = HIGHLIGHT_COLORS["Yellow"]
 TAG_COLORS = {
     "Person": "#F2C7C3",
     "Place": "#C9DDF7",
@@ -24,6 +32,33 @@ TAG_COLORS = {
 }
 # Custom labels get a stable color of their own instead of borrowing a predefined tag's.
 CUSTOM_TAG_COLORS = ("#F6D3B3", "#C8E6E0", "#ECD5EE", "#DCE6C0", "#F5CFE0", "#D3DAF0", "#EADFC8")
+
+
+def _valid_color(value: object) -> str | None:
+    if isinstance(value, str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", value):
+        return value.upper()
+    return None
+
+
+def highlight_color(stored: object = None) -> str:
+    return _valid_color(stored) or HIGHLIGHT_COLOR
+
+
+def highlight_name(color: str) -> str:
+    """The color's name for menus and lists ("Highlight" for colors from older versions)."""
+
+    for name, value in HIGHLIGHT_COLORS.items():
+        if value.upper() == color.upper():
+            return name
+    return "Highlight"
+
+
+@dataclass(frozen=True, slots=True)
+class HighlightSpan:
+    start: int
+    end: int
+    text: str
+    color: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,9 +113,7 @@ def tag_color(label: str, stored: object = None) -> str:
 
     if label in TAG_COLORS:
         return TAG_COLORS[label]
-    if isinstance(stored, str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", stored):
-        return stored
-    return custom_tag_color(label)
+    return _valid_color(stored) or custom_tag_color(label)
 
 
 def tag_text_color(color: str) -> str:
@@ -109,6 +142,25 @@ def tag_spans(text: str, annotations: list[dict[str, Any]]) -> list[TagSpan]:
         else:
             start, end = item["start"], item["end"]
         spans.append(TagSpan(label, start, end, text[start:end], color))
+    return spans
+
+
+def highlight_spans(text: str, annotations: list[dict[str, Any]]) -> list[HighlightSpan]:
+    """Highlighted ranges in reading order; touching ranges of one color are merged."""
+
+    items = sorted(
+        (item for item in normalized(text, annotations) if item["kind"] == "highlight"),
+        key=lambda item: (item["start"], item["end"]),
+    )
+    spans: list[HighlightSpan] = []
+    for item in items:
+        color = highlight_color(item.get("color"))
+        if spans and spans[-1].color == color and spans[-1].end >= item["start"]:
+            previous = spans.pop()
+            start, end = previous.start, max(previous.end, item["end"])
+        else:
+            start, end = item["start"], item["end"]
+        spans.append(HighlightSpan(start, end, text[start:end], color))
     return spans
 
 
@@ -151,7 +203,8 @@ def annotated_html(text: str, annotations: list[dict[str, Any]]) -> str:
             color = tag_color(str(tag.get("label") or "Tag"), tag.get("color"))
             piece = f'<span style="background-color:{color};">{piece}</span>'
         elif highlight is not None:
-            piece = f'<span style="background-color:{HIGHLIGHT_COLOR};">{piece}</span>'
+            color = highlight_color(highlight.get("color"))
+            piece = f'<span style="background-color:{color};">{piece}</span>'
         if "superscript" in kinds:
             piece = f"<sup>{piece}</sup>"
         elif "subscript" in kinds:

@@ -6,7 +6,13 @@ from dataclasses import asdict
 from pathlib import Path
 
 from kurrentscholar import __version__
-from kurrentscholar.annotations import styled_segments, tag_spans, tag_summary, tag_text_color
+from kurrentscholar.annotations import (
+    highlight_color,
+    styled_segments,
+    tag_spans,
+    tag_summary,
+    tag_text_color,
+)
 from kurrentscholar.constants import DEFAULT_MODEL, PROJECT_SCHEMA_VERSION, find_model
 from kurrentscholar.domain import ConfidenceThresholds
 from kurrentscholar.projects import ProjectDatabase
@@ -44,7 +50,7 @@ def _tags(line) -> str:
 
 
 def _shade(run, color: str) -> None:
-    """Give a Word run the tag's exact background color (highlights allow only 16)."""
+    """Give a Word run an exact background color (Word's highlighter offers only 16)."""
 
     from docx.oxml import OxmlElement
     from docx.oxml.ns import qn
@@ -157,8 +163,12 @@ def export_docx(project: ProjectDatabase, destination: str | Path) -> None:
             tag = next((span for span in spans if span.start < position <= span.end), None)
             if tag:
                 _shade(run, tag.color)
-            elif "highlight" in kinds:
-                run.font.highlight_color = WD_COLOR_INDEX.YELLOW
+            else:
+                marker = next(
+                    (item for item in segment_annotations if item.get("kind") == "highlight"), None
+                )
+                if marker is not None:
+                    _shade(run, highlight_color(marker.get("color")))
             # The tag's name follows its words, so a reader sees what was tagged where.
             for span in spans:
                 if span.end == position:

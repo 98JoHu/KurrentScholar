@@ -267,27 +267,27 @@ class TutorialOverlay(QWidget):
 
 
 class TagOverviewDialog(QDialog):
-    """Every tag in the project, filterable, with a jump to the tagged words."""
+    """Every tag and highlight in the project, filterable, with a jump to the words."""
 
     jump_requested = Signal(object)
 
     def __init__(self, entries: list[dict], parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Tags in project")
+        self.setWindowTitle("Tags and highlights")
         self.resize(640, 460)
         self.entries = entries
         self.label_filter = QComboBox()
-        self.label_filter.addItem("All tags")
+        self.label_filter.addItem("All tags and highlights")
         for label in dict.fromkeys(entry["label"] for entry in sorted(entries, key=lambda e: e["label"].casefold())):
             self.label_filter.addItem(label)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Search tagged text")
+        self.search.setPlaceholderText("Search marked text")
         self.search.setClearButtonEnabled(True)
         filters = QHBoxLayout()
         filters.addWidget(self.label_filter)
         filters.addWidget(self.search, 1)
         self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["Tag", "Tagged text", "Page", "Line"])
+        self.table.setHorizontalHeaderLabels(["Tag / highlight", "Text", "Page", "Line"])
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
@@ -301,7 +301,7 @@ class TagOverviewDialog(QDialog):
         self.summary = QLabel()
         self.summary.setObjectName("contextStatus")
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
-        self.go_button = buttons.addButton("Go to tagged words", QDialogButtonBox.ActionRole)
+        self.go_button = buttons.addButton("Go to words", QDialogButtonBox.ActionRole)
         self.go_button.clicked.connect(self._jump)
         buttons.rejected.connect(self.reject)
         layout = QVBoxLayout(self)
@@ -343,11 +343,13 @@ class TagOverviewDialog(QDialog):
         total = len(self.entries)
         if not total:
             self.summary.setText(
-                "No tags yet. In the editor, select a word and choose Tag…, or right-click it."
+                "No tags or highlights yet. In the editor, select a word and choose Tag… or "
+                "Highlight, or right-click it."
             )
         else:
             self.summary.setText(
-                f"{len(visible)} of {total} tag(s). Double-click a row to open the tagged words."
+                f"{len(visible)} of {total} shown. Double-click a row to open the line with "
+                "these words selected."
             )
         self.go_button.setEnabled(bool(visible))
 

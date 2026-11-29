@@ -54,3 +54,21 @@ def test_predefined_tags_use_current_colors_and_custom_tags_are_stable():
     assert tag_color("Kirche") not in TAG_COLORS.values()
     dark = tag_text_color(TAG_COLORS["Place"])
     assert dark.startswith("#") and len(dark) == 7 and dark != TAG_COLORS["Place"]
+
+
+def test_highlights_keep_their_colors_in_spans_and_html():
+    from kurrentscholar.annotations import HIGHLIGHT_COLOR, highlight_name, highlight_spans
+
+    annotations = [
+        {"start": 0, "end": 3, "kind": "highlight", "color": "#AEEA9A"},
+        {"start": 3, "end": 8, "kind": "highlight", "color": "#AEEA9A"},
+        {"start": 19, "end": 23, "kind": "highlight", "color": "nonsense"},
+    ]
+    spans = highlight_spans(TEXT, annotations)
+    assert [(span.text, span.color) for span in spans] == [
+        ("Matthias", "#AEEA9A"),
+        ("Wien", HIGHLIGHT_COLOR),
+    ]
+    assert highlight_name("#aeea9a") == "Green"
+    assert highlight_name("#FFF0A8") == "Highlight"
+    assert "#AEEA9A" in annotated_html(TEXT, annotations)

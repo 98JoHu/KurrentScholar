@@ -372,15 +372,21 @@ class ProjectDatabase:
     def tagged_lines(self) -> list[StoredLine]:
         """Lines that carry at least one tag, in document and reading order."""
 
+        return self.marked_lines(kinds=("tag",))
+
+    def marked_lines(self, kinds: tuple[str, ...] = ("tag", "highlight")) -> list[StoredLine]:
+        """Lines carrying at least one annotation of the given kinds (tags, highlights)."""
+
         rows = self.connection.execute(
-            """SELECT * FROM lines WHERE annotations_json LIKE '%"tag"%'
+            """SELECT * FROM lines
+               WHERE annotations_json LIKE '%"tag"%' OR annotations_json LIKE '%"highlight"%'
                ORDER BY page_number,position,reading_order"""
         )
         lines = [self._stored_line(row) for row in rows]
         return [
             line
             for line in lines
-            if any(isinstance(item, dict) and item.get("kind") == "tag" for item in line.annotations)
+            if any(isinstance(item, dict) and item.get("kind") in kinds for item in line.annotations)
         ]
 
     def set_line_order(self, page_number: int, line_ids: list[int]) -> None:

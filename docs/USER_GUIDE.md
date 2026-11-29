@@ -2,7 +2,10 @@
 
 Open a manuscript with the toolbar or drag it into the window. Choose a `.ksproj` destination; the original
 is never overwritten. The left panel displays the source and line boxes. The right panel lists generated
-lines, explicit uncertainty labels, and editable text. Selecting a list row highlights its parent source line.
+lines and editable text. A small dot before each line shows the model's uncertainty (green higher
+confidence, yellow moderate, orange high, red very high, grey no score); verified lines show a green ✓
+instead. Rows themselves stay white, so the only colors inside the text are your tags and highlights.
+Selecting a list row highlights its parent source line.
 Hovering over a listed transcription temporarily highlights the same source box without changing selection.
 
 At first startup, accept **Install model**; the application cannot transcribe until this one-time,
@@ -23,8 +26,20 @@ Mark a line verified only after comparison with the manuscript.
 Drag the divider between the line list and transcription editor to give the editor more or less height.
 The text-size control is remembered across launches. Select text and use `x²` / `x₂` (or
 **Ctrl+.** / **Ctrl+,**) for superscript and subscript. The special-character menu includes German
-letters and common archival signs; normal Unicode keyboard input is preserved. Highlight applies a visual
-mark. **Clear format** removes highlights, tags, superscript, and subscript from the selection.
+letters and common archival signs; normal Unicode keyboard input is preserved. Pasted text is inserted
+without formatting. **Clear format** removes highlights, tags, superscript, and subscript from the selection.
+
+Tags and highlights belong to exactly the words they were given to: typing next to a marked word does not
+extend the mark, while corrections inside the marked words remain part of it. Undo never removes marks
+that were already saved when the line was opened.
+
+### Highlights
+
+**Highlight** marks the selected text, or the word at the cursor, in the color used last. The arrow beside
+the button (or right-click > **Highlight**) offers Yellow, Green, Blue, Pink, and Orange; choosing another
+color for highlighted words recolors them. Remove a highlight with the arrow menu, by right-clicking the
+word (**Remove highlight**), with **✕** in the row below the editor, or with **Clear format**. Tagged words
+keep their tag's color and are not highlighted; remove the tag first if you want to highlight them.
 
 ### Tags
 
@@ -34,14 +49,14 @@ the word and choose **Tag as**. Names you have used before in the project are of
 such as "Pfarrer" keeps one spelling and one color.
 
 A tag's name is shown as a small colored label directly after the tagged words in the line list. In the
-editor, tagged words are colored and underlined; hovering shows the tag, and the row below the editor
-lists the line's tags. Click a listed tag to select its words, or **✕** to remove it; right-clicking a
-tagged word also offers **Remove tag**. Typing directly after a tagged word does not extend the tag, while
-corrections inside the tagged words remain part of it.
+editor, tagged words are colored and underlined, and hovering shows the tag. The row below the editor
+("In this line") lists the line's tags and highlights in text order. Click an entry to select its words, or
+**✕** to remove it; right-clicking a tagged word also offers **Remove tag**. To change a tag, tag the same
+words again with another name.
 
-**Review > Tags in project…** lists every tag with its words, page, and line. Filter by tag or search the
-tagged text, and double-click a row to open the line with the tagged words selected. Word exports show each
-tag's name after its words in the tag's color; CSV and Excel name the tagged words (for example
+**Review > Tags and highlights…** lists every tag and highlight with its words, page, and line. Filter by
+tag or highlight color, search the text, and double-click a row to open the line with those words
+selected. Word exports show each tag's name after its words in the tag's color and keep highlight colors; CSV and Excel name the tagged words (for example
 `Person: Matthias Müller; Place: Wien`); JSON lists each tag with its text and character offsets. Plain-text
 export deliberately contains only the characters.
 

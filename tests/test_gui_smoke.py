@@ -589,7 +589,7 @@ def test_clear_format_and_tag_removal_really_remove_formatting(qtbot, tmp_path):
     # A highlight under a tag survives tagging and later removal of that tag.
     _place_caret(window, 19, 23)
     window._apply_tag("Place")
-    window._tag_panel_link("remove:1")
+    window._tag_panel_link("remove:tag:1")
     window.save_current_edit()
     kinds = {(a["kind"], a.get("label")) for a in project.line(line_id).annotations}
     assert ("highlight", None) in kinds and ("tag", "Place") not in kinds
@@ -650,3 +650,139 @@ def test_reading_order_moves_persist_and_number_the_list_and_page(qtbot, tmp_pat
 
     window._set_show_reading_order(False)
     assert all(not overlay.childItems() for overlay in window._overlays)
+
+
+@pytest.mark.gui
+def test_highlight_colors_can_be_chosen_changed_kept_and_removed(qtbot, tmp_path):
+    from kurrentscholar.annotations import HIGHLIGHT_COLORS
+
+    window, project, (line_id, other) = _tag_window(
+        qtbot, tmp_path, ["Matthias Müller zu Wien", "andere Zeile"]
+    )
+    window.line_list.setCurrentRow(0)
+    _place_caret(window, 20)  # caret in "Wien", no selection
+    window._highlight_selection(HIGHLIGHT_COLORS["Green"])
+    _place_caret(window, 21)
+    window._highlight_selection(HIGHLIGHT_COLORS["Blue"])  # recolor, not a second mark
+    window.line_list.setCurrentRow(1)
+    window.line_list.setCurrentRow(0)
+
+    highlights = [a for a in project.line(line_id).annotations if a["kind"] == "highlight"]
+    assert [(a["start"], a["end"], a["color"]) for a in highlights] == [
+        (19, 23, HIGHLIGHT_COLORS["Blue"])
+    ]
+    assert project.line(other).annotations == []
+    assert "Wien" in window.tag_panel.text()
+
+    _place_caret(window, 21)
+    window._remove_highlight_from_selection()
+    window.save_current_edit()
+    assert project.line(line_id).annotations == []
+
+
+@pytest.mark.gui
+def test_highlighting_a_tagged_word_keeps_the_tag_color_and_explains_why(qtbot, tmp_path):
+    window, project, (line_id,) = _tag_window(qtbot, tmp_path, ["Matthias Müller"])
+    project.correct_line(line_id, "Matthias Müller", [{"start": 9, "end": 15, "kind": "tag", "label": "Person"}])
+    window._refresh_lines()
+    window.line_list.setCurrentRow(0)
+    _place_caret(window, 0, 15)
+    window._highlight_selection()
+    window.save_current_edit()
+
+    kinds = [(a["kind"], a["start"], a["end"]) for a in project.line(line_id).annotations]
+    assert ("highlight", 0, 9) in kinds and ("tag", 9, 15) in kinds
+    assert not any(kind == "highlight" and end > 9 for kind, _start, end in kinds)
+    assert "tag color" in window.statusBar().currentMessage()
+
+
+@pytest.mark.gui
+def test_typing_next_to_marks_never_extends_them(qtbot, tmp_path):
+    window, project, (line_id,) = _tag_window(qtbot, tmp_path, ["Matthias Müller zu Wien"])
+    project.correct_line(line_id, "Matthias Müller zu Wien", [
+        {"start": 0, "end": 8, "kind": "tag", "label": "Person"},
+        {"start": 19, "end": 23, "kind": "highlight", "color": "#FFE866"},
+    ])
+    window._refresh_lines()
+    window.line_list.setCurrentRow(0)
+    _place_caret(window, 0)
+    qtbot.keyClicks(window.editor, "Herr ")  # before a tagged first word
+    _place_caret(window, len("Herr Matthias Müller zu Wien"))
+    qtbot.keyClicks(window.editor, "er")  # after a highlighted last word
+    _place_caret(window, 26)
+    qtbot.keyClicks(window.editor, "i")  # inside the highlight: stays highlighted
+    window.save_current_edit()
+
+    marks = {(a["kind"], a["start"], a["end"]) for a in project.line(line_id).annotations}
+    assert project.line(line_id).display_text == "Herr Matthias Müller zu Wiiener"
+    assert ("tag", 5, 13) in marks
+    assert ("highlight", 24, 29) in marks
+
+
+@pytest.mark.gui
+def test_replacing_a_selection_ending_in_a_tag_does_not_tag_the_new_text(qtbot, tmp_path):
+    window, project, (line_id,) = _tag_window(qtbot, tmp_path, ["zu Wien heute"])
+    project.correct_line(line_id, "zu Wien heute", [{"start": 3, "end": 7, "kind": "tag", "label": "Place"}])
+    window._refresh_lines()
+    window.line_list.setCurrentRow(0)
+    _place_caret(window, 0, 7)
+    qtbot.keyClicks(window.editor, "in Berlin")
+    window.save_current_edit()
+    assert project.line(line_id).display_text == "in Berlin heute"
+    assert project.line(line_id).annotations == []
+
+
+@pytest.mark.gui
+def test_paste_brings_no_hidden_formatting_and_undo_keeps_saved_marks(qtbot, tmp_path):
+    window, project, (line_id,) = _tag_window(qtbot, tmp_path, ["Matthias Müller"])
+    project.correct_line(line_id, "Matthias Müller", [{"start": 0, "end": 8, "kind": "tag", "label": "Person"}])
+    window._refresh_lines()
+    window.line_list.setCurrentRow(0)
+
+    _place_caret(window, 0, 8)
+    copied = window.editor.createMimeDataFromSelection()
+    _place_caret(window, 15)
+    window.editor.insertFromMimeData(copied)
+    pasted = window.editor.textCursor()
+    pasted.setPosition(20)
+    assert pasted.charFormat().background().style().name == "NoBrush"
+    assert not pasted.charFormat().fontUnderline()
+
+    for _ in range(5):
+        window.editor.undo()
+    window.save_current_edit()
+    assert [a["label"] for a in project.line(line_id).annotations if a["kind"] == "tag"] == ["Person"]
+    assert project.line(line_id).display_text == "Matthias Müller"
+
+
+@pytest.mark.gui
+def test_rows_show_uncertainty_as_a_dot_not_as_a_row_color(qtbot, tmp_path):
+    from kurrentscholar.domain import ReviewStatus
+    from kurrentscholar.ui.main_window import LINE_HTML_ROLE
+
+    window, project, (uncertain, verified) = _tag_window(qtbot, tmp_path, ["eins", "zwei"])
+    project.connection.execute("UPDATE lines SET confidence=0.4")
+    project.connection.commit()
+    project.set_review_status(verified, ReviewStatus.VERIFIED)
+    window._refresh_lines()
+
+    for row in range(2):
+        assert window.line_list.item(row).background().style().name == "NoBrush"
+    assert "●" in window.line_list.item(0).data(LINE_HTML_ROLE)
+    assert "uncertainty" in window.line_list.item(0).toolTip()
+    assert "✓" in window.line_list.item(1).data(LINE_HTML_ROLE)
+    assert "●" not in window.line_list.item(1).data(LINE_HTML_ROLE)
+
+
+@pytest.mark.gui
+def test_overview_lists_highlights_with_their_color_name(qtbot, tmp_path):
+    window, project, (line_id,) = _tag_window(qtbot, tmp_path, ["per mandatarium"])
+    project.correct_line(line_id, "per mandatarium", [
+        {"start": 4, "end": 15, "kind": "highlight", "color": "#AEEA9A"},
+    ])
+    window.show_tag_overview()
+    dialog = window._tag_overview
+    assert dialog.table.rowCount() == 1
+    assert dialog.table.item(0, 0).text() == "Highlight · Green"
+    assert dialog.table.item(0, 1).text() == "mandatarium"
+    dialog.close()

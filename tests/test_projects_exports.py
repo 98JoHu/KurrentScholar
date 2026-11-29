@@ -302,3 +302,24 @@ def test_word_tag_shading_respects_run_property_order(tmp_path):
     tags = [child.tag.rsplit("}", 1)[1] for child in first]
     assert tags.index("shd") < tags.index("vertAlign")
     project.close()
+
+
+def test_word_export_keeps_each_highlight_color(tmp_path):
+    _, project, line_id = make_project(tmp_path)
+    project.correct_line(line_id, "per mandatarium", [
+        {"start": 0, "end": 3, "kind": "highlight", "color": "#AEEA9A"},
+        {"start": 4, "end": 15, "kind": "highlight", "color": "#9FD3FF"},
+    ])
+    word = tmp_path / "highlights.docx"
+    export_docx(project, word)
+    from docx import Document
+    from docx.oxml.ns import qn
+
+    paragraph = next(p for p in Document(word).paragraphs if "per" in p.text)
+    fills = [
+        run._element.rPr.find(qn("w:shd")).get(qn("w:fill"))
+        for run in paragraph.runs
+        if run.text in {"per", "mandatarium"}
+    ]
+    assert fills == ["AEEA9A", "9FD3FF"]
+    project.close()

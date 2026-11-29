@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.1.5 — 2026-11-29
+
+- The line list no longer colors whole rows by recognition uncertainty, which looked like a marking on the
+  entire line and hid word tags and highlights. A small colored dot before each line shows uncertainty, and
+  verified lines show a green ✓; the only colors inside the text are now tags and highlights.
+- Highlights come in five colors (Yellow, Green, Blue, Pink, Orange), can be recolored, and can be removed
+  from the Highlight button's menu, the editor's right-click menu, or the row below the editor, which now
+  lists the line's tags and highlights together. **Review > Tags and highlights…** includes highlights.
+  Word exports keep each highlight's color.
+- Fixed Undo removing a line's saved tags and highlights (it undid loading them) and saving that loss.
+- Fixed pasted text bringing tag colors and underlines without the tag itself, producing formatting that
+  was never saved and could not be explained. Paste now inserts plain text.
+- Typing next to a highlighted word no longer extends the highlight (as already for tags), and typing over a
+  selection that ends in a tagged word no longer tags the new text.
+- Highlighting tagged words leaves the tag's color in place and explains why, instead of storing a hidden
+  highlight that reappeared later.
+
 ## 1.1.4 — 2026-11-26
 
 - Added an editable reading order. Drag a line in the line list, or use **Review > Reading order > Move

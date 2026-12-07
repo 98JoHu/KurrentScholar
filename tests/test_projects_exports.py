@@ -323,3 +323,50 @@ def test_word_export_keeps_each_highlight_color(tmp_path):
     ]
     assert fills == ["AEEA9A", "9FD3FF"]
     project.close()
+
+
+def test_exports_credit_and_cite_the_recognition_model(tmp_path):
+    from docx import Document
+
+    from kurrentscholar.constants import LEGACY_MODEL
+
+    _path, project, _line_id = make_project(tmp_path)
+    project.set_info({"model_id": LEGACY_MODEL.model_id, "model_revision": LEGACY_MODEL.revision})
+    export_json(project, tmp_path / "out.json")
+    provenance = json.loads((tmp_path / "out.json").read_text(encoding="utf-8"))["provenance"]
+    assert provenance["model_developers"].startswith("Jonas Widmer and Tobias Hodel")
+    assert provenance["model_citation"] == LEGACY_MODEL.citation
+    assert provenance["model_card"] == LEGACY_MODEL.url
+    export_docx(project, tmp_path / "out.docx")
+    text = "\n".join(p.text for p in Document(tmp_path / "out.docx").paragraphs)
+    assert "developed by Jonas Widmer and Tobias Hodel" in text
+    assert "Please cite the recognition model: " + LEGACY_MODEL.citation in text
+
+
+def test_baselines_are_stored_cascade_and_stay_compatible_with_older_projects(tmp_path):
+    path, project, line_id = make_project(tmp_path)
+    second = project.add_line(
+        1, 1, BoundingBox(10, 80, 300, 40), "zwei", 0.9, [0.9], [1],
+        polygon=[(10, 80), (310, 80), (310, 120), (10, 120)],
+        baseline=[(12, 110), (305, 112)],
+    )
+    assert project.line(second).baseline == [(12.0, 110.0), (305.0, 112.0)]
+    assert project.line(line_id).baseline == []
+    assert [line.baseline for line in project.lines()] == [[], [(12.0, 110.0), (305.0, 112.0)]]
+    project.reset_transcription()
+    assert project.connection.execute("SELECT COUNT(*) FROM line_baselines").fetchone()[0] == 0
+    project.close()
+
+    # A schema-3 project written by 1.1.5 has no baseline table; opening adds it.
+    connection = sqlite3.connect(path)
+    connection.execute("DROP TABLE line_baselines")
+    connection.commit()
+    connection.close()
+    with ProjectDatabase(path) as reopened:
+        assert reopened.connection.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert reopened.lines() == []
+        reopened.upsert_page(1, 1000, 1500, 300)
+        new_id = reopened.add_line(
+            1, 0, BoundingBox(1, 2, 30, 4), "x", None, [], [], baseline=[(1, 5), (30, 5)]
+        )
+        assert reopened.line(new_id).baseline == [(1.0, 5.0), (30.0, 5.0)]

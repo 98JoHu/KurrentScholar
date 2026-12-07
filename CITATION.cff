@@ -27,4 +27,42 @@ abstract: >-
   KurrentScholar is an offline-first Windows and macOS desktop application for segmenting,
   transcribing, reviewing, and exporting historical German Kurrent manuscripts
   with local open recognition models and provenance-preserving research projects.
+references:
+  - type: software
+    title: "TrOCR Kurrent-Model 19th century (dh-unibe/trocr-kurrent)"
+    authors:
+      - family-names: "Widmer"
+        given-names: "Jonas"
+      - family-names: "Hodel"
+        given-names: "Tobias"
+    institution:
+      name: "Digital Humanities, University of Bern"
+    year: 2023
+    doi: "10.57967/hf/0442"
+    url: "https://huggingface.co/dh-unibe/trocr-kurrent"
+    license: MIT
+  - type: software
+    title: "TrOCR Kurrent-Model 16th to 18th century (dh-unibe/trocr-kurrent-XVI-XVII)"
+    authors:
+      - family-names: "Widmer"
+        given-names: "Jonas"
+      - family-names: "Funk"
+        given-names: "Anna"
+      - family-names: "Schneider"
+        given-names: "Christa"
+      - family-names: "Hodel"
+        given-names: "Tobias"
+    institution:
+      name: "Digital Humanities, University of Bern"
+    year: 2023
+    doi: "10.57967/hf/0441"
+    url: "https://huggingface.co/dh-unibe/trocr-kurrent-XVI-XVII"
+    license: MIT
+  - type: software
+    title: "trocr-german-kurrent-xvi-xix-from-kurrent-v2"
+    authors:
+      - name: "Digital Humanities, University of Bern"
+    year: 2026
+    url: "https://huggingface.co/dh-unibe/trocr-german-kurrent-xvi-xix-from-kurrent-v2"
+    license: MIT
 

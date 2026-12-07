@@ -149,3 +149,72 @@ def test_grouped_lines_use_the_single_line_spacing():
     tops = [top for start in range(400, 3000, 420) for top in (start, start + 115)]
     lines = ProjectionSegmenter().detect_lines(_handwriting_like_page(tops))
     assert len(lines) == len(tops)
+
+
+def test_existing_projects_keep_their_detector_and_new_ones_prefer_kraken(monkeypatch):
+    import pytest
+
+    import kurrentscholar.segmentation as segmentation
+    from kurrentscholar.segmentation import (
+        KrakenSegmenter,
+        SegmenterUnavailable,
+        segmenter_class,
+    )
+
+    opencv = {"segmentation_backend": ProjectionSegmenter.backend_id}
+    kraken = {"segmentation_backend": KrakenSegmenter.backend_id}
+    monkeypatch.setattr(segmentation, "kraken_available", lambda: True)
+    assert segmenter_class({}, has_lines=False) is KrakenSegmenter
+    # An ongoing OpenCV project is never forced to re-segment by the new detector.
+    assert segmenter_class(opencv, has_lines=True) is ProjectionSegmenter
+    assert segmenter_class(opencv, has_lines=False) is KrakenSegmenter
+    assert segmenter_class(kraken, has_lines=True) is KrakenSegmenter
+
+    monkeypatch.setattr(segmentation, "kraken_available", lambda: False)
+    assert segmenter_class({}, has_lines=False) is ProjectionSegmenter
+    assert segmenter_class(opencv, has_lines=True) is ProjectionSegmenter
+    with pytest.raises(SegmenterUnavailable, match="Intel Macs"):
+        segmenter_class(kraken, has_lines=True)
+
+
+def test_create_segmenter_falls_back_when_kraken_cannot_load(monkeypatch):
+    import kurrentscholar.segmentation as segmentation
+
+    class Broken:
+        backend_id = "kraken-blla"
+        version = "1"
+
+        def __init__(self):
+            raise ImportError("missing native library")
+
+    monkeypatch.setattr(segmentation, "kraken_available", lambda: True)
+    monkeypatch.setattr(segmentation, "KrakenSegmenter", Broken)
+    assert isinstance(segmentation.create_segmenter({}, False), ProjectionSegmenter)
+
+
+def test_kraken_detects_baselines_and_outlines_on_a_synthetic_page():
+    import pytest
+
+    pytest.importorskip("kraken")
+    from PIL import ImageDraw, ImageFont
+
+    from kurrentscholar.segmentation import KrakenSegmenter
+
+    page = Image.new("RGB", (1200, 700), "white")
+    draw = ImageDraw.Draw(page)
+    try:
+        font = ImageFont.truetype("arial.ttf", 44)
+    except OSError:
+        font = ImageFont.load_default(size=44)
+    for row in range(4):
+        draw.text((80, 90 + row * 130), "Handschrift wird zeilenweise erkannt", fill="black", font=font)
+    lines = KrakenSegmenter().detect_lines(page)
+
+    assert 3 <= len(lines) <= 5
+    assert [line.reading_order for line in lines] == list(range(len(lines)))
+    for line in lines:
+        assert len(line.polygon) >= 3 and len(line.baseline) >= 2
+        assert line.crop is not None and line.crop.size == (line.bbox.width, line.bbox.height)
+        assert line.bbox.y <= min(y for _, y in line.baseline) <= line.bbox.bottom
+    # Lines are returned top to bottom.
+    assert [line.bbox.y for line in lines] == sorted(line.bbox.y for line in lines)

@@ -13,9 +13,10 @@
   PyTorch intra/inter-operation thread counts, MKLDNN availability, and decoder-cache state. Explicit
   `OMP_NUM_THREADS` or `MKL_NUM_THREADS` settings are respected; remove unintended overrides before
   comparing performance.
-- **Text is missing or lines are wrong:** the fallback segmenter is weakest on columns, marginalia, curves,
-  tables, damage, severe bleed-through, and crossed text. Use **Re-segment** after installing a detector
-  update; the app backs up the old project before replacement. Keep problematic pages for manual review;
+- **Text is missing or lines are wrong:** both line detectors are weakest on columns, marginalia,
+  tables, damage, severe bleed-through, and crossed text; the OpenCV detector (Intel Macs, and projects
+  started with an earlier version) also on curved lines. Use **Re-segment** after installing a detector
+  update or to move an older project to the kraken detector; the app backs up the old project before replacement. Keep problematic pages for manual review;
   no detected region is a verified blank.
 - **Recognition is poor:** verify that overlays contain one complete line. Pages tilted up to roughly 7°
   are deskewed automatically for recognition while overlays remain aligned to the original scan. Mixed

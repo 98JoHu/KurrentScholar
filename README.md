@@ -9,6 +9,10 @@
 </p>
 
 <p align="center">
+  <a href="README.de.md">Deutsch</a>
+</p>
+
+<p align="center">
   <a href="https://github.com/98JoHu/KurrentScholar/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/98JoHu/KurrentScholar"></a>
   <a href="https://github.com/98JoHu/KurrentScholar/actions/workflows/ci.yml"><img alt="Tests" src="https://github.com/98JoHu/KurrentScholar/actions/workflows/ci.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-bc8e8e"></a>
@@ -54,7 +58,8 @@ support macOS; do not use an unnotarized build from another source.
 4. Transcribe the current page, a page range such as `3-8,12`, or the full document.
 5. Review results while transcription continues. Hovering or selecting a line highlights its source box;
    correct the text and mark it verified only after comparison with the manuscript.
-6. Auto Save is on by default. Export the project as text, Word, CSV, Excel, or provenance-rich JSON.
+6. Auto Save is on by default. Export the project as text, Word, CSV, Excel, provenance-rich JSON, or
+   PAGE XML.
 
 The default model download is about 1.34 GB. Interrupted downloads can be continued from **Models >
 Model Manager**. After installation, ordinary transcription loads the pinned files locally and works
@@ -72,7 +77,8 @@ offline.
 - Default-on Auto Save and schema-versioned SQLite projects that preserve machine output separately from
   edited text.
 - A model manager showing installed, partial, or damaged models and disk use, with repair and safe removal.
-- UTF-8 text, Word, formula-safe CSV, standards-compliant Excel, and provenance-rich JSON exports.
+- UTF-8 text, Word, formula-safe CSV, standards-compliant Excel, and provenance-rich JSON exports, plus
+  PAGE XML with page images for continuing in Transkribus, eScriptorium, kraken, or OCR-D.
 - Verified ground-truth bundles and CER/WER evaluation for responsible external adaptation workflows.
 - Persistent application, crash, and responsiveness logs under
   `%LOCALAPPDATA%\KurrentScholar\Logs` (Windows) or `~/Library/Logs/KurrentScholar` (macOS) for
@@ -85,15 +91,32 @@ marginalia, tables, crossed-out text, unusual columns, and historical spellings 
 detection or recognition. Confidence is a review signal, not a probability that a line is correct.
 Important readings should be checked against the source and marked verified by a person.
 
-The default checkpoint is
-[`dh-unibe/trocr-kurrent`](https://huggingface.co/dh-unibe/trocr-kurrent), pinned to an exact revision.
-Additional Bern Kurrent checkpoints can be installed through the same model manager for period-appropriate
-comparison. A project records the model actually used and prevents silent mixing of checkpoints. Model
-changes require a project backup and clean retranscription.
+## Recognition models and their authors
 
-The included OpenCV segmenter is a practical packageable fallback, not a universal historical-layout
-model. Existing projects created by an older detector can use **Transcription > Re-segment document**;
-KurrentScholar creates a backup before replacing derived boxes and transcription results.
+KurrentScholar did not develop or train its recognition models. They are the open TrOCR models of
+[Digital Humanities at the University of Bern](https://www.dh.unibe.ch/), published on
+[Hugging Face](https://huggingface.co/dh-unibe) under the MIT license:
+
+| Model | Developed by | Period | Citation |
+|---|---|---|---|
+| [`dh-unibe/trocr-kurrent`](https://huggingface.co/dh-unibe/trocr-kurrent) (default) | Jonas Widmer and Tobias Hodel | 19th century | DOI [10.57967/hf/0442](https://doi.org/10.57967/hf/0442) |
+| [`dh-unibe/trocr-kurrent-XVI-XVII`](https://huggingface.co/dh-unibe/trocr-kurrent-XVI-XVII) | Jonas Widmer, Anna Funk, Christa Schneider and Tobias Hodel | 16th–18th century | DOI [10.57967/hf/0441](https://doi.org/10.57967/hf/0441) |
+| [`dh-unibe/trocr-german-kurrent-xvi-xix-from-kurrent-v2`](https://huggingface.co/dh-unibe/trocr-german-kurrent-xvi-xix-from-kurrent-v2) (experimental) | Digital Humanities, University of Bern | 16th–19th century | model card at the pinned revision (no DOI) |
+
+Each model is pinned to an exact revision and checked against a SHA-256 checksum. A project records the
+model actually used and prevents silent mixing of checkpoints; model changes require a project backup
+and clean retranscription. Exports name the model, its developers, and its citation.
+
+## Line detection
+
+The models read one cropped line at a time, so pages are first split into lines. New projects use the
+neural baseline detector of [kraken](https://kraken.re) (Apache-2.0, default `blla` model), which
+finds each line's baseline and outline, also on slanted or curved lines, and passes the baselines on to
+PAGE XML. On Intel Macs, where kraken cannot be installed, KurrentScholar uses its built-in OpenCV
+detector; neither is a universal historical-layout model. Projects keep the detector that found their
+lines, so updating never changes an ongoing project. **Transcription > Re-segment** detects all lines
+again with the current detector; KurrentScholar creates a backup before replacing derived boxes and
+transcription results.
 
 See the [user guide](docs/USER_GUIDE.md), [research methodology](docs/RESEARCH_METHODOLOGY.md),
 [privacy notes](docs/PRIVACY.md), and [troubleshooting guide](docs/TROUBLESHOOTING.md).
@@ -143,9 +166,9 @@ recognition model recorded in the project or export. GitHub's **Cite this reposi
 KurrentScholar can receive a version DOI and a stable concept DOI by archiving GitHub Releases with
 Zenodo; the maintainer procedure is documented in [Publishing](docs/PUBLISHING.md). Until a Zenodo record
 exists, `CITATION.cff` and the tagged GitHub release are the canonical software citation—no placeholder DOI
-is claimed. The original default recognition model has its own DOI:
-[`10.57967/hf/0442`](https://doi.org/10.57967/hf/0442). KurrentScholar did not develop or train the
-upstream recognition models.
+is claimed. Cite the recognition model separately, as listed under
+[Recognition models and their authors](#recognition-models-and-their-authors); KurrentScholar did not
+develop or train the upstream recognition models.
 
 ## Support and contributing
 

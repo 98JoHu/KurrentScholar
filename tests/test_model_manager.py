@@ -73,3 +73,62 @@ def test_install_retries_then_verifies_and_writes_manifest(tmp_path, monkeypatch
     assert manager.status().installed
     assert any("retrying" in message for message in messages)
 
+
+
+def _owned_folder(root, revision, model_id="example/withdrawn", size=7):
+    folder = root / revision
+    folder.mkdir(parents=True)
+    (folder / "model.safetensors").write_bytes(b"x" * size)
+    (folder / "kurrentscholar-model.json").write_text(
+        json.dumps({"model_id": model_id, "revision": revision}), encoding="utf-8"
+    )
+    return folder
+
+
+def test_unused_downloads_lists_only_withdrawn_models_with_own_manifest(tmp_path):
+    from kurrentscholar.constants import DEFAULT_MODEL
+    from kurrentscholar.recognition import remove_unused_download, unused_downloads
+
+    withdrawn = _owned_folder(tmp_path, "12fd25f77366fa6b3b4b768ec3050bf629380bac")
+    current = _owned_folder(tmp_path, DEFAULT_MODEL.revision, DEFAULT_MODEL.model_id)
+    foreign = tmp_path / "someone-elses-folder"
+    foreign.mkdir()
+    (foreign / "data.bin").write_bytes(b"keep")
+    mismatched = _owned_folder(tmp_path, "abc")
+    (mismatched / "kurrentscholar-model.json").write_text(
+        json.dumps({"model_id": "x", "revision": "other"}), encoding="utf-8"
+    )
+    (tmp_path / ".cache").mkdir()
+
+    found = unused_downloads(tmp_path)
+    assert [item.path for item in found] == [withdrawn]
+    assert found[0].model_id == "example/withdrawn"
+    assert found[0].size > 7
+
+    remove_unused_download(found[0], tmp_path)
+    assert not withdrawn.exists()
+    assert current.exists() and foreign.exists() and mismatched.exists()
+
+
+def test_remove_unused_download_refuses_current_or_outside_folders(tmp_path):
+    import pytest
+
+    from kurrentscholar.constants import DEFAULT_MODEL
+    from kurrentscholar.recognition import UnusedDownload, remove_unused_download
+
+    current = _owned_folder(tmp_path / "models", DEFAULT_MODEL.revision, DEFAULT_MODEL.model_id)
+    outside = _owned_folder(tmp_path / "elsewhere", "old")
+    for folder in (current, outside):
+        with pytest.raises(OSError):
+            remove_unused_download(UnusedDownload(folder, "x", 1), tmp_path / "models")
+        assert folder.exists()
+
+
+def test_catalog_models_credit_their_developers():
+    from kurrentscholar.constants import EARLY_KURRENT_MODEL, LEGACY_MODEL, MODEL_CATALOG
+
+    assert all(spec.authors and spec.year for spec in MODEL_CATALOG)
+    assert "Jonas Widmer and Tobias Hodel" in LEGACY_MODEL.credit
+    assert "Anna Funk" in EARLY_KURRENT_MODEL.authors
+    assert LEGACY_MODEL.citation.endswith("https://doi.org/10.57967/hf/0442")
+    assert LEGACY_MODEL.url.endswith(f"/tree/{LEGACY_MODEL.revision}")

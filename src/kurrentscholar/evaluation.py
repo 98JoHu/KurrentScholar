@@ -150,7 +150,38 @@ def main() -> int:
         type=Path,
         help="Evaluate human-verified lines in a KurrentScholar project",
     )
+    parser.add_argument(
+        "--pages",
+        type=Path,
+        help=(
+            "Run line detection and recognition on page images with PAGE XML ground truth "
+            "(XML files in FOLDER/page or FOLDER, as exported by Transkribus or KurrentScholar)"
+        ),
+    )
+    parser.add_argument(
+        "--model",
+        help="Recognition model key for --pages (default: the default model); it must be installed",
+    )
+    parser.add_argument(
+        "--detector",
+        choices=("auto", "opencv", "kraken"),
+        default="auto",
+        help="Line detector for --pages (default: the one new projects use)",
+    )
+    parser.add_argument(
+        "--pipeline-only",
+        action="store_true",
+        help="With --pages, skip recognizing the ground-truth line outlines",
+    )
     arguments = parser.parse_args()
+    if arguments.pages:
+        if arguments.project or arguments.reference or arguments.hypothesis:
+            parser.error("--pages cannot be combined with other inputs")
+        result = _evaluate_page_folder(
+            arguments.pages, arguments.model, arguments.detector, not arguments.pipeline_only
+        )
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+        return 0
     if arguments.project:
         if arguments.reference or arguments.hypothesis:
             parser.error("--project cannot be combined with reference/hypothesis files")
@@ -168,6 +199,45 @@ def main() -> int:
         )
     print(json.dumps(result, indent=2))
     return 0
+
+
+def _evaluate_page_folder(
+    folder: Path, model_key: str | None, detector: str, include_recognizer: bool
+) -> dict[str, object]:
+    import sys
+
+    from kurrentscholar.constants import DEFAULT_MODEL, MODEL_CATALOG
+    from kurrentscholar.page_evaluation import evaluate_pages, find_pages
+    from kurrentscholar.recognition import ModelManager, TrOCRBackend
+    from kurrentscholar.segmentation import KrakenSegmenter, ProjectionSegmenter, create_segmenter
+
+    spec = next((item for item in MODEL_CATALOG if item.key == model_key), None) if model_key else DEFAULT_MODEL
+    if spec is None:
+        raise SystemExit(f"Unknown model {model_key!r}; choose one of: "
+                         + ", ".join(item.key for item in MODEL_CATALOG))
+    status = ModelManager(spec=spec).status()
+    if not status.installed:
+        raise SystemExit(f"Install {spec.display_name} in KurrentScholar's Model Manager first.")
+    pages = find_pages(folder)
+    if not pages:
+        raise SystemExit(f"No PAGE XML files with transcribed lines and images found in {folder}")
+    segmenter = {
+        "opencv": ProjectionSegmenter,
+        "kraken": KrakenSegmenter,
+    }.get(detector, lambda: create_segmenter({}, False))()
+    recognizer = TrOCRBackend(
+        status.path, max_new_tokens=spec.max_new_tokens, clean_up_spaces=spec.clean_up_spaces
+    )
+
+    def progress(done: int, total: int, name: str) -> None:
+        print(f"[{done}/{total}] {name}", file=sys.stderr, flush=True)
+
+    result = evaluate_pages(
+        pages, lambda crop: recognizer.recognize_line(crop).text, segmenter,
+        include_recognizer, progress,
+    )
+    result["model"] = {"model_id": spec.model_id, "revision": spec.revision}
+    return result
 
 
 if __name__ == "__main__":

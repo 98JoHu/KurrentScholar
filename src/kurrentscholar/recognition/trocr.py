@@ -92,10 +92,13 @@ class TrOCRBackend:
         model_path: str | Path,
         device: str = "cpu",
         max_new_tokens: int = 127,
+        clean_up_spaces: bool | None = None,
     ) -> None:
         self.model_path = Path(model_path)
         self.device = device
         self.max_new_tokens = max_new_tokens
+        # None follows the tokenizer's own setting; see ModelSpec.clean_up_spaces.
+        self.clean_up_spaces = clean_up_spaces
         self._processor = None
         self._model = None
 
@@ -171,7 +174,10 @@ class TrOCRBackend:
         filtered = [(token, probability) for token, probability in pairs if token not in special]
         token_ids = [token for token, _ in filtered]
         token_probabilities = [float(probability) for _, probability in filtered]
-        text = self._processor.batch_decode(generated.sequences, skip_special_tokens=True)[0]
+        decode_options = {"skip_special_tokens": True}
+        if self.clean_up_spaces is not None:
+            decode_options["clean_up_tokenization_spaces"] = self.clean_up_spaces
+        text = self._processor.batch_decode(generated.sequences, **decode_options)[0]
         eos_id = self._model.generation_config.eos_token_id
         truncated = len(probabilities) >= self.max_new_tokens and eos_id not in generated_ids
         LOGGER.info(

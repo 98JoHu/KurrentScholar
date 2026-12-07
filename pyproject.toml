@@ -34,7 +34,10 @@ dependencies = [
   "pypdfium2==4.30.0",
   "pyside6==6.8.2.1",
   "python-docx==1.1.2",
-  "safetensors==0.5.2",
+  "kraken==7.0.3; sys_platform != 'darwin' or platform_machine != 'x86_64'",
+  "pyarrow==17.0.0; sys_platform != 'darwin' or platform_machine != 'x86_64'",
+  "safetensors==0.5.2; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+  "safetensors==0.7.0; sys_platform != 'darwin' or platform_machine != 'x86_64'",
   # PyTorch stopped publishing Intel macOS wheels after 2.2.2.
   "torch==2.2.2; sys_platform == 'darwin' and platform_machine == 'x86_64'",
   "torch==2.5.1; sys_platform != 'darwin' or platform_machine != 'x86_64'",

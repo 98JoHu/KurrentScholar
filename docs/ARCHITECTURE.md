@@ -16,10 +16,13 @@ Qt UI -> processing service -> renderer -> segmenter -> recognizer
 
 - `domain.py`: stable value objects (`BoundingBox`, `RecognitionResult`, confidence and review states).
 - `document_processing`: bounded PDF/image decoding and page selection.
-- `segmentation`: the OpenCV projection detector, which detects
+- `segmentation`: two line detectors behind one protocol. `KrakenSegmenter` runs kraken's default
+  `blla` baseline model and returns each line's outline and baseline; it is imported lazily because
+  loading kraken takes seconds. `ProjectionSegmenter`, the OpenCV projection detector, detects
   independent ink-density peaks, separates them at projection valleys, and derives connected extents
-  within each line region. It is deterministic and packageable on Windows, but not equivalent to a
-  learned historical-layout model.
+  within each line region; it remains for Intel Macs (no kraken) and for projects it segmented.
+  `segmenter_class` chooses per project: existing lines keep their detector, new or re-segmented
+  projects use kraken where installed.
 - `recognition`: pinned model manifest/installer and TrOCR adapter. The adapter
   accepts only a line image, loads with `local_files_only=True` and `use_safetensors=True`, and uses
   autoregressive decoder caching without changing model weights or decoding strategy.
@@ -46,13 +49,15 @@ The Windows installer is kept manageable and redistribution simple. An explicit 
 pinned revision and a manifest excludes `.bin`, optimizer, and trainer files. Ordinary inference is
 strictly local afterward.
 
-### ADR-003: fallback segmentation is replaceable
+### ADR-003: segmentation is replaceable
 
-Kraken is powerful, but its Windows/native dependency surface and separate model selection need clean
-build validation. The first shippable backend uses OpenCV projection peaks and valleys. Every line
-retains a bounding box and can be reprocessed individually. Detector versions are stored in the project;
-incompatible results require an explicit backed-up reset instead of ordinal reuse. A learned backend can
-implement the protocol without changing recognition.
+The first shippable backend used OpenCV projection peaks and valleys. kraken's learned baseline detector
+(pinned, with its bundled `blla` model) replaced it for new projects once it built and passed the frozen
+smoke test on Windows and Apple Silicon; Intel Macs keep the OpenCV detector because kraken needs a newer
+PyTorch than is published for them. Every line retains a bounding box and can be reprocessed
+individually. Detector names and versions are stored in the project; incompatible results require an
+explicit backed-up reset instead of ordinal reuse, and an application update never switches the
+detector of a project that already has lines.
 
 ### ADR-004: confidence is evidence, not accuracy
 

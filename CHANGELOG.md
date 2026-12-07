@@ -1,5 +1,35 @@
 # Changelog
 
+## Unreleased
+
+- New projects detect lines with the neural baseline detector of [kraken](https://kraken.re) instead of
+  the OpenCV ink-profile detector. It follows slanted and curved lines, separates touching neighbours more
+  reliably, finds fewer stray marks, and records each line's baseline, which PAGE XML exports pass on to
+  Transkribus and eScriptorium. Existing projects keep their detector until you choose **Re-segment**.
+  kraken is not available on Intel Macs, which keep the OpenCV detector.
+- Recognition with the two 2023 Bern models no longer puts a space before punctuation
+  (`werden ?` → `werden?`). The models were published for a transformers version that removed these
+  spaces while decoding; newer versions stopped doing so, which added avoidable errors to every line.
+  KurrentScholar now decodes as the model authors did. Text already in a project is not changed.
+- Added **Export > Export PAGE XML (Transkribus, eScriptorium)…**: a ZIP with page images and PAGE XML
+  (2019 schema) in Transkribus's folder layout, keeping each line's outline, reading order, corrected
+  text, confidence, tags (as Transkribus tags), and superscript/subscript.
+- Added whole-page evaluation: `kurrentscholar-evaluate --pages FOLDER` runs line detection and
+  recognition on page images with PAGE XML ground truth (for example a Transkribus export) and reports the
+  recognizer's error rate on the true line outlines next to the whole pipeline's, including missed, split,
+  and extra lines. See [docs/EVALUATION.md](docs/EVALUATION.md).
+- The recognition models' developers are now credited by name in the About box, the Model Manager (with
+  a link to each model card), the README, `CITATION.cff`, and every export, together with how to cite
+  the model.
+- Windows and macOS builds now include the license texts of every bundled component, including the
+  LGPL-3.0 text and source locations for Qt; **Help > Third-party licences** opens them.
+- The Model Manager offers to remove model downloads left behind by earlier versions (such as the
+  withdrawn 1.0 help model, about 260 MB).
+- The crash log no longer fills with "Windows fatal exception 0x8001010d" entries after normal sessions.
+  These were exceptions Windows handled itself; after a normal exit they are replaced by a one-line note,
+  while genuine crash reports are kept.
+- Updated the German README.
+
 ## 1.1.5 — 2026-11-29
 
 - The line list no longer colors whole rows by recognition uncertainty, which looked like a marking on the

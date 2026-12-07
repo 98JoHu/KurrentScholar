@@ -14,6 +14,7 @@ from kurrentscholar.constants import APP_NAME, default_log_dir
 LOG_FILE_NAME = "kurrentscholar.log"
 CRASH_LOG_FILE_NAME = "kurrentscholar-crash.log"
 _crash_stream = None
+_crash_session_start = 0
 
 
 def log_path() -> Path:
@@ -42,13 +43,61 @@ def configure_logging() -> Path:
 
 def configure_crash_logging() -> Path:
     """Capture fatal Python/native failures and all thread stacks in a separate file."""
-    global _crash_stream
+    global _crash_stream, _crash_session_start
     destination = default_log_dir() / CRASH_LOG_FILE_NAME
     destination.parent.mkdir(parents=True, exist_ok=True)
     if _crash_stream is None:
+        try:
+            _crash_session_start = destination.stat().st_size
+        except OSError:
+            _crash_session_start = 0
         _crash_stream = destination.open("a", encoding="utf-8")
         faulthandler.enable(_crash_stream, all_threads=True)
     return destination
+
+
+_HANDLED_WINDOWS_REPORT = b"Windows fatal exception: code "
+
+
+def finish_crash_logging_after_clean_exit() -> int:
+    """Drop this session's harmless Windows exception reports after a normal exit.
+
+    On Windows, faulthandler also reports exceptions that Windows or Qt handle
+    themselves (for example COM's 0x8001010d during drag and drop). Those entries
+    look like crashes although the application kept running. A real native crash
+    ends the process before this runs, so after a normal exit such reports are
+    replaced by a one-line note. Returns the number of reports replaced.
+    """
+    global _crash_stream
+    if _crash_stream is None:
+        return 0
+    faulthandler.disable()
+    stream, _crash_stream = _crash_stream, None
+    path = Path(stream.name)
+    stream.close()
+    try:
+        with path.open("r+b") as crash_log:
+            crash_log.seek(_crash_session_start)
+            written = crash_log.read()
+            reports = [line for line in written.splitlines() if line and not line[:1].isspace()]
+            headers = [
+                line for line in reports
+                if line.startswith((b"Windows fatal exception", b"Fatal Python error"))
+            ]
+            if not headers or any(not line.startswith(_HANDLED_WINDOWS_REPORT) for line in headers):
+                return 0
+            crash_log.seek(_crash_session_start)
+            crash_log.truncate()
+            crash_log.write(
+                f"{time.strftime('%Y-%m-%d %H:%M:%S')} {len(headers)} handled Windows exception "
+                "report(s) removed; the application kept running and closed normally.\n".encode()
+            )
+    except OSError:
+        return 0
+    logging.getLogger(APP_NAME).info(
+        "Removed %s handled Windows exception report(s) from the crash log", len(headers)
+    )
+    return len(headers)
 
 
 def configure_network_trust() -> None:

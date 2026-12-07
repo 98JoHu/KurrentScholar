@@ -74,8 +74,11 @@ def test_recognition_enables_decoder_cache_and_preserves_scores(monkeypatch, tmp
         def __call__(self, **_kwargs):
             return SimpleNamespace(pixel_values=FakePixels())
 
-        def batch_decode(self, _sequences, skip_special_tokens):
-            assert skip_special_tokens
+        decode_options = None
+
+        def batch_decode(self, _sequences, **options):
+            assert options["skip_special_tokens"]
+            self.decode_options = options
             return ["recognized text"]
 
     class FakeModel:
@@ -105,7 +108,19 @@ def test_recognition_enables_decoder_cache_and_preserves_scores(monkeypatch, tmp
 
     assert backend._model.generate_arguments["use_cache"] is True
     assert result.text == "recognized text"
+    # Without an explicit choice the tokenizer's own decoding setting applies.
+    assert "clean_up_tokenization_spaces" not in backend._processor.decode_options
     assert result.token_ids == [42]
     assert result.token_probabilities == pytest.approx([0.81])
     assert result.line_confidence == pytest.approx(0.81)
     assert not result.truncated
+
+
+def test_2023_models_decode_with_their_original_space_cleanup(tmp_path):
+    from kurrentscholar.constants import BROAD_KURRENT_MODEL, EARLY_KURRENT_MODEL, LEGACY_MODEL
+
+    assert LEGACY_MODEL.clean_up_spaces is True
+    assert EARLY_KURRENT_MODEL.clean_up_spaces is True
+    # The 2026 model's tokenizer explicitly disables the cleanup; follow it.
+    assert BROAD_KURRENT_MODEL.clean_up_spaces is None
+    assert TrOCRBackend(tmp_path, clean_up_spaces=True).clean_up_spaces is True

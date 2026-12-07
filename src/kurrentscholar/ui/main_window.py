@@ -20,6 +20,7 @@ from PySide6.QtCore import (
     Qt,
     QThread,
     QTimer,
+    QUrl,
     Signal,
     Slot,
 )
@@ -28,6 +29,7 @@ from PySide6.QtGui import (
     QAction,
     QBrush,
     QColor,
+    QDesktopServices,
     QFont,
     QIcon,
     QKeySequence,
@@ -108,13 +110,23 @@ from kurrentscholar.exports import (
     export_csv,
     export_docx,
     export_json,
+    export_page_xml,
     export_text,
     export_xlsx,
 )
 from kurrentscholar.ground_truth import GroundTruthError, export_training_bundle
 from kurrentscholar.projects import ProjectDatabase
-from kurrentscholar.recognition import ModelManager, TrOCRBackend
-from kurrentscholar.segmentation import ProjectionSegmenter
+from kurrentscholar.recognition import (
+    ModelManager,
+    TrOCRBackend,
+    remove_unused_download,
+    unused_downloads,
+)
+from kurrentscholar.segmentation import (
+    SegmenterUnavailable,
+    create_segmenter,
+    segmenter_class,
+)
 from kurrentscholar.ui.dialogs import (
     GroundTruthDialog,
     ModelManagerDialog,
@@ -123,6 +135,7 @@ from kurrentscholar.ui.dialogs import (
 )
 
 LOGGER = logging.getLogger(f"{APP_NAME}.ui")
+THIRD_PARTY_NOTICES_URL = "https://github.com/98JoHu/KurrentScholar/blob/main/THIRD_PARTY_NOTICES.md"
 
 TAG_PROPERTY = QTextFormat.UserProperty + 1
 TAG_COLOR_PROPERTY = QTextFormat.UserProperty + 2
@@ -476,9 +489,13 @@ class ProcessingWorker(QObject):
                 if not document:
                     raise ValueError("The project has no source document")
                 renderer = DocumentRenderer()
-                segmenter = ProjectionSegmenter()
                 existing_summary = project.transcription_summary()
                 stored_info = project.info()
+                self.progress.emit(0, len(self.pages), "Loading the line detector")
+                segmenter = create_segmenter(stored_info, bool(existing_summary["line_count"]))
+                LOGGER.info(
+                    "Line detector: %s version %s", segmenter.backend_id, segmenter.version
+                )
                 if existing_summary["line_count"] and (
                     stored_info.get("segmentation_backend") != segmenter.backend_id
                     or stored_info.get("segmentation_version") != segmenter.version
@@ -491,6 +508,7 @@ class ProcessingWorker(QObject):
                 recognizer = TrOCRBackend(
                     self.model_path,
                     max_new_tokens=self.model_spec.max_new_tokens,
+                    clean_up_spaces=self.model_spec.clean_up_spaces,
                 )
                 LOGGER.info("Loading recognition model from %s", self.model_path)
                 recognizer.load()
@@ -500,6 +518,9 @@ class ProcessingWorker(QObject):
                     "model_revision": self.model_spec.revision,
                     "segmentation_backend": segmenter.backend_id,
                     "segmentation_version": segmenter.version,
+                    "segmentation_software": getattr(
+                        segmenter, "software", "KurrentScholar OpenCV projection detector"
+                    ),
                 })
                 total = len(self.pages)
                 for position, page_index in enumerate(self.pages, start=1):
@@ -573,6 +594,7 @@ class ProcessingWorker(QObject):
                                 result.line_confidence, result.token_probabilities,
                                 result.token_ids, result.truncated,
                                 polygon=list(detected.polygon),
+                                baseline=list(detected.baseline),
                             )
                         except Exception as error:  # keep failed regions visible
                             LOGGER.error(
@@ -584,6 +606,7 @@ class ProcessingWorker(QObject):
                             line_id = project.add_line(
                                 page_index + 1, detected.reading_order, box, "", None, [], [],
                                 recognition_error=str(error), polygon=list(detected.polygon),
+                                baseline=list(detected.baseline),
                             )
                         self.line_saved.emit(page_index + 1, line_id)
                     self.progress.emit(position, total, f"Saved page {page_index + 1}")
@@ -1020,6 +1043,9 @@ class MainWindow(QMainWindow):
             ("Research JSON…", ".json"),
         ):
             export_menu.addAction(action(f"Export {label}", lambda _checked=False, s=suffix: self.export_project(s)))
+        export_menu.addAction(
+            action("Export PAGE XML (Transkribus, eScriptorium)…", self.export_page_xml_bundle)
+        )
         export_menu.addSeparator()
         export_menu.addAction(ground_truth)
         self._tutorial_targets["export"] = self.menuBar()
@@ -1074,6 +1100,7 @@ class MainWindow(QMainWindow):
         help_menu = self.menuBar().addMenu("&Help")
         help_menu.addActions([tutorial, diagnostic])
         help_menu.addSeparator()
+        help_menu.addAction(action("Third-party licences", self.show_licenses))
         help_menu.addAction(about)
 
         toolbar = QToolBar("Primary actions")
@@ -1576,9 +1603,13 @@ class MainWindow(QMainWindow):
         if not document:
             self._error("The project is incomplete", "No source document is recorded.")
             return
-        segmenter = ProjectionSegmenter()
         summary = self.project.transcription_summary()
         info = self.project.info()
+        try:
+            segmenter = segmenter_class(info, bool(summary["line_count"]))
+        except SegmenterUnavailable as error:
+            self._error("The project's line detector is not available", str(error))
+            return
         if summary["line_count"] and (
             info.get("segmentation_backend") != segmenter.backend_id
             or info.get("segmentation_version") != segmenter.version
@@ -1793,9 +1824,45 @@ class MainWindow(QMainWindow):
         dialog.install_requested.connect(self._install_selected_model)
         dialog.remove_requested.connect(self._remove_selected_model)
         dialog.select_requested.connect(self._select_model_from_manager)
+        dialog.cleanup_requested.connect(self._remove_unused_downloads)
         dialog.finished.connect(lambda _result: setattr(self, "_model_manager_dialog", None))
         self._model_manager_dialog = dialog
         dialog.show()
+
+    @Slot()
+    def _remove_unused_downloads(self) -> None:
+        unused = unused_downloads()
+        if not unused:
+            return
+        names = "\n".join(
+            f"• {item.model_id} ({item.size / (1024 ** 3):.2f} GiB)" for item in unused
+        )
+        answer = QMessageBox.question(
+            self,
+            "Remove unused downloads?",
+            "These models were installed by an earlier KurrentScholar version and are no longer "
+            f"offered or used:\n\n{names}\n\nRemove them? Projects are not affected.",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if answer != QMessageBox.Yes:
+            return
+        failed = []
+        for item in unused:
+            try:
+                remove_unused_download(item)
+            except Exception as error:
+                LOGGER.error("Unused model download could not be removed\n%s", exception_details(error))
+                failed.append(item.model_id)
+        if self._model_manager_dialog:
+            self._model_manager_dialog.refresh()
+        if failed:
+            self._error(
+                "Some downloads could not be removed",
+                "Close other programs that may use these files and try again: " + ", ".join(failed),
+            )
+        else:
+            self.statusBar().showMessage("Removed unused model downloads.", 7_000)
 
     @Slot(object)
     def _install_selected_model(self, spec: ModelSpec) -> None:
@@ -2777,6 +2844,48 @@ class MainWindow(QMainWindow):
             self._error("The export could not be created", str(error))
 
     @Slot()
+    def export_page_xml_bundle(self) -> None:
+        if not self.project:
+            self._error("No project is open", "Open a project before exporting.")
+            return
+        if not self.project.lines():
+            self._error("Nothing to export", "Transcribe at least one page first.")
+            return
+        filename, _selected = QFileDialog.getSaveFileName(
+            self,
+            "Export PAGE XML",
+            self._export_default_path("-PAGE.zip"),
+            "ZIP archive (*.zip)",
+        )
+        if not filename:
+            return
+        if not filename.lower().endswith(".zip"):
+            filename += ".zip"
+        progress = QProgressDialog("Writing page images and PAGE XML…", "Cancel", 0, 0, self)
+        progress.setWindowTitle("Export PAGE XML")
+        progress.setWindowModality(Qt.WindowModal)
+        progress.setMinimumDuration(300)
+
+        def report(done: int, total: int) -> bool:
+            progress.setMaximum(total)
+            progress.setValue(done)
+            QApplication.processEvents()
+            return not progress.wasCanceled()
+
+        try:
+            pages = export_page_xml(self.project, filename, report)
+        except Exception as error:
+            LOGGER.error("PAGE XML export failed\n%s", exception_details(error))
+            self._error("The PAGE XML export could not be created", str(error))
+            return
+        finally:
+            progress.close()
+        if pages:
+            self.status_label.setText(
+                f"Exported {pages} page(s) as PAGE XML to {Path(filename).name}"
+            )
+
+    @Slot()
     def export_ground_truth_bundle(self) -> None:
         if not self.project:
             self._error("No project is open", "Open a project first.")
@@ -2827,17 +2936,33 @@ class MainWindow(QMainWindow):
         )
 
     def about(self) -> None:
-        models = "\n".join(
-            f"• {spec.model_id}\n  revision {spec.revision}"
+        models = "".join(
+            f"<li><a href='{spec.url}'>{html.escape(spec.model_id)}</a> "
+            f"(revision {spec.revision[:12]}"
+            + (f", doi:{html.escape(spec.doi)}" if spec.doi else "")
+            + f")<br>{html.escape(spec.credit)}</li>"
             for spec in MODEL_CATALOG
         )
         QMessageBox.about(
             self, "About KurrentScholar",
-            f"KurrentScholar {__version__}\n\nOffline historical handwriting research assistant.\n\n"
-            f"Available pinned recognition models:\n{models}\n\n"
-            "Models developed by Digital Humanities at the University of Bern and their collaborators; "
-            "KurrentScholar did not develop or train them. MIT-licensed application and models."
+            f"<p><b>KurrentScholar {__version__}</b><br>Offline historical handwriting research "
+            "assistant by Jonas Hummel and Philipp Lepold, Karlsruhe Institute of Technology "
+            "(KIT).</p>"
+            f"<p>Pinned recognition models:</p><ul>{models}</ul>"
+            "<p>The recognition models were developed and trained by Digital Humanities at the "
+            "University of Bern and their collaborators, not by KurrentScholar. Please cite the "
+            "model recorded in your project alongside KurrentScholar. Application and models are "
+            "MIT-licensed.</p>"
         )
+
+    @Slot()
+    def show_licenses(self) -> None:
+        # Packaged builds carry every bundled component's licence texts.
+        bundled = Path(getattr(sys, "_MEIPASS", "")) / "licenses"
+        if getattr(sys, "frozen", False) and bundled.is_dir():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(bundled)))
+        else:
+            QDesktopServices.openUrl(QUrl(THIRD_PARTY_NOTICES_URL))
 
     @Slot()
     def show_diagnostic_log(self) -> None:

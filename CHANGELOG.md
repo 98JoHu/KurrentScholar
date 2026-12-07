@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 — 2026-12-07
 
 - New projects detect lines with the neural baseline detector of [kraken](https://kraken.re) instead of
   the OpenCV ink-profile detector. It follows slanted and curved lines, separates touching neighbours more

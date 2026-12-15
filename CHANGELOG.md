@@ -11,7 +11,7 @@
   zoom in or out.
 - The welcome card of the tutorial no longer has a large empty area below its text.
 - Menu buttons (Transcribe, Highlight, Special character) show their arrow centred beside the label
-  instead of in the bottom corner.
+  instead of in the bottom corner, and Highlight's arrow no longer turns blue when clicked.
 - Tables in the Model Manager and the tag overview no longer show dark grid lines on Windows 11; the
   dropdown and search field match the other inputs, and the overview's first column is never narrower
   than its title.

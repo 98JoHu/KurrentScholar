@@ -875,8 +875,10 @@ class MainWindow(QMainWindow):
             QToolButton[popupMode="2"] { padding-right: 24px; }
             QToolButton[popupMode="2"]::menu-indicator { subcontrol-origin: padding; subcontrol-position: center right; right: 9px; top: 1px; }
             QToolButton[popupMode="1"] { padding-right: 26px; }
-            QToolButton::menu-button { width: 20px; border: 0; border-left: 1px solid #DECBC9; border-top-right-radius: 10px; border-bottom-right-radius: 10px; }
+            QToolButton::menu-button { width: 20px; background: transparent; border: 0; border-left: 1px solid #DECBC9; border-top-right-radius: 10px; border-bottom-right-radius: 10px; }
             QToolButton::menu-button:hover { background: #E7D7D5; }
+            QToolButton::menu-button:pressed, QToolButton::menu-button:open { background: #D9C2BF; }
+            QToolButton:open { background: #D9C2BF; }
             QTableWidget::item { border: 0; border-bottom: 1px solid #EEE4E3; padding: 2px 4px; }
             QTableWidget::item:selected { background: #E7D7D5; color: #20252B; }
             QGraphicsView, QListWidget, QTextEdit, QTextBrowser, QTableWidget, QLineEdit { background: #FFFFFF; color: #20252B; border: 1px solid #DDE3EA; border-radius: 12px; selection-background-color: #DCC8C5; selection-color: #20252B; }

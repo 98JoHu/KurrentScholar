@@ -81,14 +81,23 @@ versions cannot open an upgraded project.
 Use **Recognition model** to inspect or change the checkpoint assigned to a project. Existing projects
 retain their recorded checkpoint. Changing a processed project first creates a separate backup and then
 clears derived line results, because outputs from two models must not be mixed. Install the desired pinned
-model in **Models > Model Manager** before selecting it.
+model in **Models > Model Manager** before selecting it. The Model Manager names who developed the
+selected model and links to its model card. If an earlier version installed a model that is no longer
+offered, **Remove unused downloads** frees that space. **Help > Third-party licences** opens the license
+texts of all components included in the application.
 
 After correcting a representative sample, mark each completed line verified and choose **Evaluate
 corrections**. The report gives CER, WER, exact-line rate, and results by model-score band. With no verified
 lines, KurrentScholar correctly refuses to claim an accuracy figure.
 
-Choose **Re-segment** after a line-detector update or when you deliberately want to replace all current
-boxes and OCR output. KurrentScholar first creates a timestamped `.ksproj` backup beside the open project.
+New projects find lines with kraken's neural baseline detector; on Intel Macs, where kraken is not
+available, with the built-in OpenCV detector. kraken needs roughly 10–30 seconds per page on a laptop
+processor, a fraction of the time the recognition of that page's lines takes. A project keeps the detector that found its existing lines, also when you transcribe
+further pages after an update, so old and new boxes are never mixed. A project whose lines came from
+kraken cannot be continued on an Intel Mac except by re-segmenting it.
+
+Choose **Re-segment** after a line-detector update, to move an older project to the current detector, or
+when you deliberately want to replace all current boxes and OCR output. KurrentScholar first creates a timestamped `.ksproj` backup beside the open project.
 Corrections and review decisions remain available in that backup but are not automatically transferable
 to changed line geometry.
 
@@ -96,7 +105,17 @@ The top-level **Export** menu provides all output formats. Exports can use corre
 machine text and retain page/line information; line numbers follow the page's reading order. CSV cells beginning with
 spreadsheet formula characters are neutralized. JSON contains model/software provenance and both text
 versions. Word preserves superscript, subscript, highlights, and tags; CSV, Excel, and JSON expose explicit
-tag/annotation fields (see Tags above). DOCX uncertainty is a review aid, not calibrated accuracy.
+tag/annotation fields (see Tags above). DOCX uncertainty is a review aid, not calibrated accuracy. Every
+export names the recognition model, its developers, and how to cite it.
+
+**Export > Export PAGE XML (Transkribus, eScriptorium)…** writes a ZIP with one JPEG per transcribed page
+and a `page/` folder holding a PAGE XML file (2019 schema) of the same name, the layout Transkribus itself
+uses. Each line keeps its outline, its baseline where the line detector found one, its place in the
+reading order, and the corrected text (machine text where no correction was made, with its confidence).
+Tags travel in Transkribus's notation (Person, Place, Organization, Date, and Unclear become its
+`person`, `place`, `organization`, `date`, and `unclear` tags; your own names become custom tags), as do
+superscript and subscript. Highlights are not part of PAGE XML. The original document must be available,
+because the page images are rendered from it.
 
 ## Keyboard shortcuts
 

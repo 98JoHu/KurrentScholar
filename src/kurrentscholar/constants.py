@@ -19,6 +19,33 @@ class ModelSpec:
     safetensors_sha256: str
     max_new_tokens: int
     summary: str = ""
+    # Developers as named on the model card; KurrentScholar did not develop or train the models.
+    authors: str = ""
+    year: str = ""
+    # Decode as the authors did. Models published for transformers < 4.45 relied on its
+    # default of removing the space before punctuation ("werden ?" -> "werden?"); newer
+    # transformers no longer does this unless asked. None follows the tokenizer config.
+    clean_up_spaces: bool | None = None
+
+    @property
+    def url(self) -> str:
+        """The model card at the exact pinned revision."""
+
+        return f"https://huggingface.co/{self.model_id}/tree/{self.revision}"
+
+    @property
+    def credit(self) -> str:
+        """Who developed the model, for dialogs and notices."""
+
+        return f"Developed by {self.authors}." if self.authors else ""
+
+    @property
+    def citation(self) -> str:
+        """A plain-text reference to the model, with DOI where the authors registered one."""
+
+        locator = f"https://doi.org/{self.doi}" if self.doi else f"{self.url} (no DOI registered)"
+        year = f" ({self.year})" if self.year else ""
+        return f"{self.authors or self.model_id}{year}. {self.model_id}. {locator}"
 
     @property
     def files(self) -> tuple[str, ...]:
@@ -38,6 +65,9 @@ LEGACY_MODEL = ModelSpec(
     license="MIT",
     max_new_tokens=127,
     summary="Best established choice for predominantly 19th-century German Kurrent.",
+    authors="Jonas Widmer and Tobias Hodel, Digital Humanities, University of Bern",
+    year="2023",
+    clean_up_spaces=True,
     file_sizes={
         "LICENSE": 1_102,
         "README.md": 1_997,
@@ -63,6 +93,8 @@ BROAD_KURRENT_MODEL = ModelSpec(
     license="MIT",
     max_new_tokens=256,
     summary="Broader 16th–19th-century comparison model; newer and still experimental.",
+    authors="Digital Humanities, University of Bern",
+    year="2026",
     file_sizes={
         "LICENSE": 1_102,
         "README.md": 14_664,
@@ -91,6 +123,12 @@ EARLY_KURRENT_MODEL = ModelSpec(
         "For early-modern German Kurrent. Trained on a large but Swiss-biased corpus; "
         "the authors describe it as a starting point for further fine-tuning."
     ),
+    authors=(
+        "Jonas Widmer, Anna Funk, Christa Schneider and Tobias Hodel, "
+        "Digital Humanities, University of Bern"
+    ),
+    year="2023",
+    clean_up_spaces=True,
     file_sizes={
         "LICENSE": 1_102,
         "README.md": 2_250,

@@ -40,6 +40,9 @@ def _model_provenance(project: ProjectDatabase) -> dict[str, str | None]:
         "model_id": model_id,
         "model_revision": revision,
         "model_doi": spec.doi if spec else None,
+        "model_developers": spec.authors if spec else None,
+        "model_card": spec.url if spec else f"https://huggingface.co/{model_id}/tree/{revision}",
+        "model_citation": spec.citation if spec else None,
     }
 
 
@@ -183,10 +186,15 @@ def export_docx(project: ProjectDatabase, destination: str | Path) -> None:
             marker.font.highlight_color = colors[label]
     model = _model_provenance(project)
     doi = f", doi:{model['model_doi']}" if model["model_doi"] else ""
+    developers = (
+        f", developed by {model['model_developers']}" if model["model_developers"] else ""
+    )
     document.add_paragraph(
         f"Created with KurrentScholar {__version__}; recognition model {model['model_id']} "
-        f"({model['model_revision']}{doi}). Machine output may contain errors."
+        f"({model['model_revision']}{doi}){developers}. Machine output may contain errors."
     )
+    if model["model_citation"]:
+        document.add_paragraph(f"Please cite the recognition model: {model['model_citation']}")
     document.save(str(destination))
 
 

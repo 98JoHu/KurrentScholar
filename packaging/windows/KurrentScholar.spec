@@ -1,4 +1,6 @@
 # PyInstaller specification for a CPU-only Windows one-directory distribution.
+import importlib.util
+import sys
 from pathlib import Path
 
 from PyInstaller.utils.hooks import (
@@ -9,6 +11,8 @@ from PyInstaller.utils.hooks import (
 )
 
 root = Path(SPECPATH).parent.parent
+sys.path.insert(0, str(root / "packaging"))
+from collect_licenses import collect as collect_licenses  # noqa: E402
 
 datas = (
     collect_data_files("transformers")
@@ -18,6 +22,12 @@ datas = (
     + copy_metadata("transformers")
     # Application icon and stylesheet images (spin box arrows).
     + [(str(root / "src" / "kurrentscholar" / "assets"), "kurrentscholar/assets")]
+    # Licence texts of every bundled runtime component, plus the project's own notices.
+    + [
+        (str(collect_licenses(root / "build" / "licenses")), "licenses"),
+        (str(root / "LICENSE"), "licenses"),
+        (str(root / "THIRD_PARTY_NOTICES.md"), "licenses"),
+    ]
 )
 binaries = collect_dynamic_libs("torch") + collect_dynamic_libs("pypdfium2")
 hiddenimports = [
@@ -27,6 +37,11 @@ hiddenimports = [
     "openpyxl",
     "pypdfium2._helpers",
 ] + collect_submodules("huggingface_hub")
+if importlib.util.find_spec("kraken") is not None:
+    # The neural line detector (absent on Intel Macs): its default segmentation model,
+    # data files, and the metadata KurrentScholar reads its version from.
+    datas += collect_data_files("kraken") + copy_metadata("kraken")
+    hiddenimports += ["kraken.blla", "kraken.lib.vgsl"]
 
 a = Analysis(
     [str(root / "src" / "kurrentscholar" / "app.py")],

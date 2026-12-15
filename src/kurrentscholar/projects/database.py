@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -37,6 +37,7 @@ class StoredLine:
     recognition_error: str | None
     annotations: list[dict[str, Any]]
     polygon: list[tuple[float, float]]
+    baseline: list[tuple[float, float]] = field(default_factory=list)
 
     @property
     def display_text(self) -> str:
@@ -103,10 +104,23 @@ CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value_json TEXT NOT NULL
 );
+-- Baselines of lines whose detector found one. A separate table rather than a column, so
+-- adding it needs no schema upgrade and earlier 1.1 releases still open the project; the
+-- cascade removes a baseline whenever any release deletes its line.
+CREATE TABLE IF NOT EXISTS line_baselines (
+  line_id INTEGER PRIMARY KEY REFERENCES lines(id) ON DELETE CASCADE,
+  points_json TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_lines_page_order ON lines(page_number, reading_order);
 CREATE INDEX IF NOT EXISTS idx_lines_page_position ON lines(page_number, position);
 CREATE INDEX IF NOT EXISTS idx_lines_review ON lines(review_status);
 """
+
+
+LINE_QUERY = (
+    "SELECT lines.*, line_baselines.points_json AS baseline_json FROM lines "
+    "LEFT JOIN line_baselines ON line_baselines.line_id = lines.id"
+)
 
 
 def utc_now() -> str:
@@ -163,6 +177,11 @@ class ProjectDatabase:
             self.connection.close()
             raise ValueError(
                 f"Unsupported project schema {version}; this version supports {PROJECT_SCHEMA_VERSION}"
+            )
+        with self.connection:
+            self.connection.execute(
+                "CREATE TABLE IF NOT EXISTS line_baselines (line_id INTEGER PRIMARY KEY "
+                "REFERENCES lines(id) ON DELETE CASCADE, points_json TEXT NOT NULL)"
             )
 
     def _record_schema_version(self, version: int) -> None:
@@ -316,6 +335,7 @@ class ProjectDatabase:
         truncated: bool = False,
         recognition_error: str | None = None,
         polygon: list[tuple[float, float]] | None = None,
+        baseline: list[tuple[float, float]] | None = None,
     ) -> int:
         now = utc_now()
         with self.connection:
@@ -358,10 +378,16 @@ class ProjectDatabase:
             ).fetchone()
             if row is None:
                 raise RuntimeError("Line insert did not create or locate a line record")
+            if baseline:
+                self.connection.execute(
+                    "INSERT INTO line_baselines(line_id,points_json) VALUES(?,?) "
+                    "ON CONFLICT(line_id) DO UPDATE SET points_json=excluded.points_json",
+                    (int(row[0]), json.dumps([list(point) for point in baseline])),
+                )
             return int(row[0])
 
     def lines(self, page_number: int | None = None) -> list[StoredLine]:
-        query = "SELECT * FROM lines"
+        query = LINE_QUERY
         arguments: tuple[object, ...] = ()
         if page_number is not None:
             query += " WHERE page_number=?"
@@ -427,6 +453,10 @@ class ProjectDatabase:
     def _stored_line(row: sqlite3.Row) -> StoredLine:
         annotations = json.loads(row["annotations_json"] or "[]")
         polygon = json.loads(row["polygon_json"] or "[]")
+        # Queries that do not join line_baselines (such as marked_lines) leave it empty.
+        baseline = (
+            json.loads(row["baseline_json"] or "[]") if "baseline_json" in row.keys() else []
+        )
         return StoredLine(
             id=row["id"],
             page_number=row["page_number"],
@@ -443,10 +473,15 @@ class ProjectDatabase:
             recognition_error=row["recognition_error"],
             annotations=annotations if isinstance(annotations, list) else [],
             polygon=[(float(point[0]), float(point[1])) for point in polygon if len(point) == 2],
+            baseline=[
+                (float(point[0]), float(point[1]))
+                for point in baseline
+                if isinstance(point, list) and len(point) == 2
+            ],
         )
 
     def line(self, line_id: int) -> StoredLine:
-        row = self.connection.execute("SELECT * FROM lines WHERE id=?", (line_id,)).fetchone()
+        row = self.connection.execute(LINE_QUERY + " WHERE id=?", (line_id,)).fetchone()
         if row is None:
             raise KeyError(f"Unknown line {line_id}")
         return self._stored_line(row)
@@ -519,6 +554,7 @@ class ProjectDatabase:
             # Lines and correction history are removed by foreign-key cascades.
             self.connection.execute("DELETE FROM pages")
             self.connection.execute(
-                "DELETE FROM project_info WHERE key IN ('segmentation_backend','segmentation_version')"
+                "DELETE FROM project_info WHERE key IN "
+                "('segmentation_backend','segmentation_version','segmentation_software')"
             )
 

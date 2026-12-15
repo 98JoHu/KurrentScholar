@@ -13,6 +13,7 @@ from pathlib import Path
 from kurrentscholar.constants import (
     APP_NAME,
     DEFAULT_MODEL,
+    MODEL_CATALOG,
     ModelSpec,
     default_data_dir,
 )
@@ -31,6 +32,72 @@ class ModelStatus:
     path: Path
     missing_files: tuple[str, ...] = ()
     invalid_files: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class UnusedDownload:
+    """A model folder KurrentScholar installed that no current catalog model uses."""
+
+    path: Path
+    model_id: str
+    size: int
+
+
+def _models_root(models_root: Path | None) -> Path:
+    return models_root or default_data_dir() / "models"
+
+
+def _owned_manifest(folder: Path) -> dict | None:
+    """The folder's install manifest, if KurrentScholar itself completed this download."""
+
+    try:
+        manifest = json.loads((folder / "kurrentscholar-model.json").read_text("utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(manifest, dict) or manifest.get("revision") != folder.name:
+        return None
+    return manifest
+
+
+def unused_downloads(models_root: Path | None = None) -> list[UnusedDownload]:
+    """Find completed downloads of models that the catalog no longer contains.
+
+    Earlier releases offered models that were later withdrawn (such as the 1.0 help
+    model); their folders would otherwise stay on disk forever. Only folders carrying
+    KurrentScholar's own manifest for exactly that folder are reported.
+    """
+
+    root = _models_root(models_root)
+    current = {spec.revision for spec in MODEL_CATALOG}
+    found = []
+    try:
+        folders = sorted(child for child in root.iterdir() if child.is_dir())
+    except OSError:
+        return []
+    for folder in folders:
+        if folder.name in current:
+            continue
+        manifest = _owned_manifest(folder)
+        if manifest is None:
+            continue
+        try:
+            size = sum(item.stat().st_size for item in folder.rglob("*") if item.is_file())
+        except OSError:
+            size = 0
+        found.append(UnusedDownload(folder, str(manifest.get("model_id") or folder.name), size))
+    return found
+
+
+def remove_unused_download(item: UnusedDownload, models_root: Path | None = None) -> None:
+    root = _models_root(models_root)
+    try:
+        inside = item.path.resolve().parent == root.resolve()
+    except OSError:
+        inside = False
+    current = {spec.revision for spec in MODEL_CATALOG}
+    if not inside or item.path.name in current or _owned_manifest(item.path) is None:
+        raise OSError("Refusing to remove a folder that is not an unused KurrentScholar model")
+    shutil.rmtree(item.path)
 
 
 class ModelManager:

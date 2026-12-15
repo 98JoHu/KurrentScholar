@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from html import escape
+
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
@@ -23,7 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from kurrentscholar.constants import MODEL_CATALOG, ModelSpec
-from kurrentscholar.recognition import ModelManager
+from kurrentscholar.recognition import ModelManager, unused_downloads
 
 
 class TutorialOverlay(QWidget):
@@ -394,6 +396,7 @@ class ModelManagerDialog(QDialog):
     install_requested = Signal(object)
     remove_requested = Signal(object)
     select_requested = Signal(object)
+    cleanup_requested = Signal()
 
     def __init__(self, project_model: ModelSpec | None, parent=None) -> None:
         super().__init__(parent)
@@ -417,6 +420,11 @@ class ModelManagerDialog(QDialog):
         self.install = QPushButton("Install / repair")
         self.remove = QPushButton("Remove")
         self.select = QPushButton("Use for open project")
+        self.cleanup = QPushButton("Remove unused downloads…")
+        self.cleanup.setToolTip(
+            "Delete model files from earlier versions that KurrentScholar no longer uses."
+        )
+        self.cleanup.clicked.connect(self.cleanup_requested.emit)
         close = QPushButton("Close")
         self.install.clicked.connect(lambda: self._emit(self.install_requested))
         self.remove.clicked.connect(lambda: self._emit(self.remove_requested))
@@ -427,10 +435,18 @@ class ModelManagerDialog(QDialog):
         buttons.addWidget(self.remove)
         buttons.addWidget(self.select)
         buttons.addStretch(1)
+        buttons.addWidget(self.cleanup)
         buttons.addWidget(close)
+        # Credit for the selected model: who developed it, and where its card is.
+        self.credit = QLabel()
+        self.credit.setObjectName("contextStatus")
+        self.credit.setWordWrap(True)
+        self.credit.setTextFormat(Qt.RichText)
+        self.credit.setOpenExternalLinks(True)
         layout = QVBoxLayout(self)
         layout.addWidget(intro)
         layout.addWidget(self.table)
+        layout.addWidget(self.credit)
         layout.addLayout(buttons)
         self.table.itemSelectionChanged.connect(self._sync_buttons)
         self.refresh()
@@ -466,6 +482,11 @@ class ModelManagerDialog(QDialog):
                 self.table.selectRow(row)
         if self.table.rowCount() and not self.table.selectedItems():
             self.table.selectRow(0)
+        unused = unused_downloads()
+        self.cleanup.setVisible(bool(unused))
+        if unused:
+            size = sum(item.size for item in unused) / (1024 ** 3)
+            self.cleanup.setText(f"Remove unused downloads ({size:.2f} GiB)…")
         self._sync_buttons()
 
     def selected_spec(self) -> ModelSpec | None:
@@ -484,6 +505,17 @@ class ModelManagerDialog(QDialog):
         spec = self.selected_spec()
         manager = ModelManager(spec=spec) if spec else None
         status = manager.status() if manager else None
+        if spec:
+            doi = (
+                f" · DOI <a href='https://doi.org/{escape(spec.doi)}'>{escape(spec.doi)}</a>"
+                if spec.doi else ""
+            )
+            self.credit.setText(
+                f"{escape(spec.credit)} KurrentScholar did not develop or train this model. "
+                f"<a href='{spec.url}'>Model card</a>{doi}"
+            )
+        else:
+            self.credit.clear()
         self.install.setEnabled(bool(spec and not status.installed))
         self.remove.setEnabled(bool(spec and manager.downloaded_bytes()))
         self.select.setEnabled(bool(

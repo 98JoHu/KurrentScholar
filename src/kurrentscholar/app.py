@@ -15,6 +15,7 @@ from kurrentscholar.diagnostics import (
     configure_logging,
     configure_network_trust,
     exception_details,
+    finish_crash_logging_after_clean_exit,
     install_exception_hook,
     install_qt_message_handler,
 )
@@ -115,6 +116,20 @@ def main() -> int:
     window = MainWindow(offer_model_on_startup=not arguments.smoke_test)
     if arguments.smoke_test:
         window.close()
+        from kurrentscholar.segmentation import kraken_available
+
+        if kraken_available():
+            # A frozen build missing kraken's data files would otherwise fall back to
+            # the OpenCV detector silently; fail the release smoke test instead.
+            from PIL import Image, ImageDraw
+
+            from kurrentscholar.segmentation import KrakenSegmenter
+
+            page = Image.new("RGB", (1200, 400), "white")
+            for row in range(3):
+                ImageDraw.Draw(page).line((100, 100 + row * 100, 1100, 100 + row * 100), fill="black", width=6)
+            lines = KrakenSegmenter().detect_lines(page)
+            print(f"kraken line detector loaded ({len(lines)} line(s) on the test page)")
         print("KurrentScholar startup smoke test passed")
         return 0
     watchdog = GuiWatchdog()
@@ -125,7 +140,9 @@ def main() -> int:
     watchdog.start()
     heartbeat.start()
     window.show()
-    return application.exec()
+    exit_code = application.exec()
+    finish_crash_logging_after_clean_exit()
+    return exit_code
 
 
 if __name__ == "__main__":

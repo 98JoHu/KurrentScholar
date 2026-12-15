@@ -17,6 +17,7 @@
   <a href="https://github.com/98JoHu/KurrentScholar/actions/workflows/ci.yml"><img alt="Tests" src="https://github.com/98JoHu/KurrentScholar/actions/workflows/ci.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-bc8e8e"></a>
   <a href="CITATION.cff"><img alt="Cite this software" src="https://img.shields.io/badge/cite-CITATION.cff-0b0a06"></a>
+  <a href="https://doi.org/10.5281/zenodo.25238927"><img alt="DOI" src="https://zenodo.org/badge/DOI/10.5281/zenodo.25238927.svg"></a>
 </p>
 
 KurrentScholar is an open-source Windows and macOS desktop application for turning scanned historical German
@@ -158,15 +159,16 @@ recognition model recorded in the project or export. GitHub's **Cite this reposi
   year         = {2026},
   version      = {1.2.1},
   institution  = {Karlsruhe Institute of Technology (KIT)},
+  doi          = {10.5281/zenodo.25238927},
   url          = {https://github.com/98JoHu/KurrentScholar},
   license      = {MIT}
 }
 ```
 
-KurrentScholar can receive a version DOI and a stable concept DOI by archiving GitHub Releases with
-Zenodo; the maintainer procedure is documented in [Publishing](docs/PUBLISHING.md). Until a Zenodo record
-exists, `CITATION.cff` and the tagged GitHub release are the canonical software citation—no placeholder DOI
-is claimed. Cite the recognition model separately, as listed under
+Every release since 1.2.1 is archived on [Zenodo](https://doi.org/10.5281/zenodo.25238927). The DOI
+[10.5281/zenodo.25238927](https://doi.org/10.5281/zenodo.25238927) always leads to the newest version; each version also has its own
+DOI, listed on the Zenodo page, which is the most exact citation for published research. Cite the
+recognition model separately, as listed under
 [Recognition models and their authors](#recognition-models-and-their-authors); KurrentScholar did not
 develop or train the upstream recognition models.
 

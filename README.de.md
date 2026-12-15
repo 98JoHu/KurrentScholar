@@ -59,7 +59,8 @@ TrOCR-Modelle der [Digital Humanities der Universität Bern](https://www.dh.unib
   (16.–19. Jahrhundert, experimentell), Digital Humanities, Universität Bern
 
 Bitte das im Projekt verwendete Modell zusätzlich zu KurrentScholar zitieren; Exporte nennen Modell,
-Urheber und Zitierangabe. Die Zitierangabe für KurrentScholar selbst steht in [CITATION.cff](CITATION.cff).
+Urheber und Zitierangabe. Die Zitierangabe für KurrentScholar selbst steht in [CITATION.cff](CITATION.cff); jede Version ist auf
+Zenodo archiviert (DOI [10.5281/zenodo.25238927](https://doi.org/10.5281/zenodo.25238927), führt immer zur neuesten Version).
 
 ## Kontakt
 

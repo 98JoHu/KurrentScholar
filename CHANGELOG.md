@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.1 — 2026-12-15
+
+- Releases are now archived on Zenodo, which gives each version a citable DOI.
+- `CITATION.bib` now lists both authors, matching `CITATION.cff`.
+
 ## 1.2.0 — 2026-12-07
 
 - New projects detect lines with the neural baseline detector of [kraken](https://kraken.re) instead of

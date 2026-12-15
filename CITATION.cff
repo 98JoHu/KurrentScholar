@@ -2,8 +2,8 @@ cff-version: 1.2.0
 message: "If you use KurrentScholar, please cite this software release and the recognition model recorded in your project separately."
 title: "KurrentScholar: Offline Historical Kurrent Handwriting Transcription"
 type: software
-version: "1.2.0"
-date-released: "2026-12-07"
+version: "1.2.1"
+date-released: "2026-12-15"
 authors:
   - family-names: "Hummel"
     given-names: "Jonas"
@@ -23,6 +23,7 @@ keywords:
   - "Kurrent"
   - "digital humanities"
   - "TrOCR"
+  - "kraken"
 abstract: >-
   KurrentScholar is an offline-first Windows and macOS desktop application for segmenting,
   transcribing, reviewing, and exporting historical German Kurrent manuscripts

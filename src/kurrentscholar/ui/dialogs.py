@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QStyledItemDelegate,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -26,6 +27,21 @@ from PySide6.QtWidgets import (
 
 from kurrentscholar.constants import MODEL_CATALOG, ModelSpec
 from kurrentscholar.recognition import ModelManager, unused_downloads
+
+
+class ColoredItemDelegate(QStyledItemDelegate):
+    """Paints an item's own background color.
+
+    Windows 11's style draws dark lines between table cells. The stylesheet replaces them
+    with light row separators, but styled items no longer paint their background role,
+    which the tag overview uses for each tag's color.
+    """
+
+    def paint(self, painter, option, index) -> None:
+        brush = index.data(Qt.BackgroundRole)
+        if brush is not None:
+            painter.fillRect(option.rect, brush)
+        super().paint(painter, option, index)
 
 
 class TutorialOverlay(QWidget):
@@ -149,10 +165,11 @@ class TutorialOverlay(QWidget):
         body_width = max(80, width - left - right - 24)
         self.body.setMinimumWidth(body_width)
         self.body.setMaximumWidth(body_width)
+        # A wrapped label's sizeHint assumes a narrower width and can be several times too
+        # tall; heightForWidth is exact for the width just fixed.
+        wrapped_height = self.body.heightForWidth(body_width)
         natural_body_height = max(
-            64,
-            self.body.heightForWidth(body_width),
-            self.body.sizeHint().height(),
+            64, wrapped_height if wrapped_height > 0 else self.body.sizeHint().height()
         )
         self.body_scroll.setFixedHeight(natural_body_height + 4)
         layout.activate()
@@ -289,13 +306,16 @@ class TagOverviewDialog(QDialog):
         filters.addWidget(self.label_filter)
         filters.addWidget(self.search, 1)
         self.table = QTableWidget(0, 4)
+        self.table.setShowGrid(False)
+        self.table.setItemDelegate(ColoredItemDelegate(self.table))
         self.table.setHorizontalHeaderLabels(["Tag / highlight", "Text", "Page", "Line"])
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.verticalHeader().hide()
         header = self.table.horizontalHeader()
-        header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        # Sized in _populate: to its contents, but never narrower than its own title.
+        header.setSectionResizeMode(0, QHeaderView.Interactive)
         header.setSectionResizeMode(1, QHeaderView.Stretch)
         header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
         header.setSectionResizeMode(3, QHeaderView.ResizeToContents)
@@ -340,6 +360,11 @@ class TagOverviewDialog(QDialog):
             for column, item in enumerate((tag, QTableWidgetItem(entry["text"]), page, line)):
                 self.table.setItem(row, column, item)
         self.table.setSortingEnabled(True)
+        self.table.resizeColumnToContents(0)
+        header = self.table.horizontalHeader()
+        # Title, the stylesheet's section padding, and the sort arrow.
+        title_width = header.fontMetrics().horizontalAdvance("Tag / highlight") + 48
+        self.table.setColumnWidth(0, max(self.table.columnWidth(0), title_width))
         if visible:
             self.table.selectRow(0)
         total = len(self.entries)
@@ -409,6 +434,8 @@ class ModelManagerDialog(QDialog):
         )
         intro.setWordWrap(True)
         self.table = QTableWidget(0, 6)
+        self.table.setShowGrid(False)
+        self.table.setItemDelegate(ColoredItemDelegate(self.table))
         self.table.setHorizontalHeaderLabels(["Model", "Purpose", "License", "Download", "Status", "Disk"])
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.setSelectionMode(QTableWidget.SingleSelection)
@@ -471,10 +498,12 @@ class ModelManagerDialog(QDialog):
                 spec.license,
                 f"{spec.required_bytes / (1024 ** 3):.2f} GiB",
                 state,
-                f"{downloaded / (1024 ** 3):.2f} GiB",
+                f"{downloaded / (1024 ** 3):.2f} GiB" if downloaded else "—",
             ]
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
+                # The purpose column is cut to the dialog's width; the tooltip keeps it whole.
+                item.setToolTip(spec.summary if column == 1 else value)
                 if column == 0:
                     item.setData(Qt.UserRole, spec.key)
                 self.table.setItem(row, column, item)
@@ -511,7 +540,8 @@ class ModelManagerDialog(QDialog):
                 if spec.doi else ""
             )
             self.credit.setText(
-                f"{escape(spec.credit)} KurrentScholar did not develop or train this model. "
+                f"<b>{escape(spec.display_name)}</b>: {escape(spec.summary)}<br>"
+                f"{escape(spec.credit)} KurrentScholar did not develop or train this model.<br>"
                 f"<a href='{spec.url}'>Model card</a>{doi}"
             )
         else:

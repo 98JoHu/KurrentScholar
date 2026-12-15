@@ -135,7 +135,10 @@ from kurrentscholar.ui.dialogs import (
 )
 
 LOGGER = logging.getLogger(f"{APP_NAME}.ui")
-THIRD_PARTY_NOTICES_URL = "https://github.com/98JoHu/KurrentScholar/blob/main/THIRD_PARTY_NOTICES.md"
+PROJECT_URL = "https://github.com/98JoHu/KurrentScholar"
+# Zenodo concept DOI: always resolves to the newest archived release.
+PROJECT_DOI = "10.5281/zenodo.25238927"
+THIRD_PARTY_NOTICES_URL = f"{PROJECT_URL}/blob/main/THIRD_PARTY_NOTICES.md"
 
 TAG_PROPERTY = QTextFormat.UserProperty + 1
 TAG_COLOR_PROPERTY = QTextFormat.UserProperty + 2
@@ -511,6 +514,7 @@ class ProcessingWorker(QObject):
                     clean_up_spaces=self.model_spec.clean_up_spaces,
                 )
                 LOGGER.info("Loading recognition model from %s", self.model_path)
+                self.progress.emit(0, len(self.pages), "Loading the handwriting model")
                 recognizer.load()
                 LOGGER.info("Recognition model loaded")
                 project.set_info({
@@ -535,7 +539,18 @@ class ProcessingWorker(QObject):
                         rendered.image.width,
                         rendered.image.height,
                     )
-                    lines = segmenter.detect_lines(rendered.image)
+                    self.progress.emit(position - 1, total, f"Finding lines on page {page_index + 1}")
+                    detection_error = None
+                    try:
+                        lines = segmenter.detect_lines(rendered.image)
+                    except Exception as error:  # one unusual page must not end a long run
+                        LOGGER.error(
+                            "Line detection failed on page %s\n%s",
+                            page_index + 1,
+                            exception_details(error),
+                        )
+                        lines = []
+                        detection_error = f"Line detection failed on this page: {error}"
                     LOGGER.info("Detected %s line(s) on page %s", len(lines), page_index + 1)
                     if lines:
                         heights = [line.bbox.height for line in lines]
@@ -554,7 +569,10 @@ class ProcessingWorker(QObject):
                                 typical_height,
                             )
                     status = "segmented" if lines else "segmentation_failed"
-                    error = None if lines else "No handwriting lines were detected; review this page manually."
+                    error = None if lines else (
+                        detection_error
+                        or "No handwriting lines were detected; review this page manually."
+                    )
                     project.upsert_page(
                         page_index + 1,
                         rendered.image.width,
@@ -699,6 +717,8 @@ class MainWindow(QMainWindow):
         self.scene = QGraphicsScene(self)
         self.viewer = QGraphicsView(self.scene)
         self.viewer.setObjectName("documentViewer")
+        self._page_fitted = True
+        self.viewer.viewport().installEventFilter(self)
         self.viewer.setDragMode(QGraphicsView.ScrollHandDrag)
         # Smooth scaling keeps fine pen strokes legible when the page is zoomed out.
         self.viewer.setRenderHints(
@@ -852,8 +872,16 @@ class MainWindow(QMainWindow):
             QToolButton:hover, QPushButton:hover { background: #E7D7D5; }
             QToolButton:pressed, QPushButton:pressed { background: #D9C2BF; }
             QToolButton:disabled, QPushButton:disabled { background: #EEF0F3; color: #9AA2AB; border-color: #E1E5E9; }
+            QToolButton[popupMode="2"] { padding-right: 24px; }
+            QToolButton[popupMode="2"]::menu-indicator { subcontrol-origin: padding; subcontrol-position: center right; right: 9px; top: 1px; }
+            QToolButton[popupMode="1"] { padding-right: 26px; }
+            QToolButton::menu-button { width: 20px; border: 0; border-left: 1px solid #DECBC9; border-top-right-radius: 10px; border-bottom-right-radius: 10px; }
+            QToolButton::menu-button:hover { background: #E7D7D5; }
+            QTableWidget::item { border: 0; border-bottom: 1px solid #EEE4E3; padding: 2px 4px; }
+            QTableWidget::item:selected { background: #E7D7D5; color: #20252B; }
             QGraphicsView, QListWidget, QTextEdit, QTextBrowser, QTableWidget, QLineEdit { background: #FFFFFF; color: #20252B; border: 1px solid #DDE3EA; border-radius: 12px; selection-background-color: #DCC8C5; selection-color: #20252B; }
             QGraphicsView { margin: 8px 4px 8px 8px; }
+            QLineEdit { border-radius: 9px; padding: 4px 8px; }
             QWidget#reviewCard { background: #FFFFFF; border: 1px solid #DDE3EA; border-radius: 18px; }
             QLabel#contextStatus { color: #56616D; padding: 8px 4px; }
             QLabel#tagPanel { color: #56616D; padding: 4px 2px; }
@@ -889,6 +917,15 @@ class MainWindow(QMainWindow):
             rules.append(
                 f'{arrow}:disabled, {arrow}:off {{ image: url("{assets}/spin-{direction}-disabled.png"); }}'
             )
+        rules.append(
+            "QComboBox { background: #FFFFFF; color: #20252B; border: 1px solid #DDE3EA; "
+            "border-radius: 9px; padding: 4px 24px 4px 8px; }"
+        )
+        rules.append("QComboBox::drop-down { border: 0; width: 22px; }")
+        # Menu buttons and drop-down lists likewise lose their arrow once styled.
+        for arrow in ("QToolButton::menu-indicator", "QToolButton::menu-arrow", "QComboBox::down-arrow"):
+            rules.append(f'{arrow} {{ image: url("{assets}/spin-down.png"); width: 10px; height: 6px; }}')
+            rules.append(f'{arrow}:disabled {{ image: url("{assets}/spin-down-disabled.png"); }}')
         return "\n".join(rules)
 
     def _run_onboarding(self) -> None:
@@ -1022,11 +1059,9 @@ class MainWindow(QMainWindow):
         show_order.setChecked(self.show_reading_order)
         show_order.setStatusTip("Number each line box on the page in reading order")
         ground_truth = action("Export ground-truth bundle…", self.export_ground_truth_bundle)
-        zoom_in = action("Zoom in", lambda: self.viewer.scale(1.2, 1.2), QKeySequence.ZoomIn)
-        zoom_out = action("Zoom out", lambda: self.viewer.scale(1 / 1.2, 1 / 1.2), QKeySequence.ZoomOut)
-        zoom_fit = action(
-            "Fit page", lambda: self.viewer.fitInView(self.pixmap_item, Qt.KeepAspectRatio), "Ctrl+0"
-        )
+        zoom_in = action("Zoom in", lambda: self._zoom(1.2), QKeySequence.ZoomIn)
+        zoom_out = action("Zoom out", lambda: self._zoom(1 / 1.2), QKeySequence.ZoomOut)
+        zoom_fit = action("Fit page", self._fit_page, "Ctrl+0")
         tutorial = action("Tutorial", self.show_tutorial)
         diagnostic = action("Diagnostic log", self.show_diagnostic_log)
         about = action("About", self.about)
@@ -1363,8 +1398,34 @@ class MainWindow(QMainWindow):
         self.pixmap_item.setPixmap(QPixmap.fromImage(qt_image))
         self._sync_display_scale_from_project_page()
         self.scene.setSceneRect(QRectF(self.pixmap_item.boundingRect()))
-        self.viewer.fitInView(self.pixmap_item, Qt.KeepAspectRatio)
+        self._fit_page()
         self._update_navigation_actions()
+        page = self.project.page(self.current_page)
+        if page and page.get("segmentation_status") == "segmentation_failed":
+            self.status_label.setText(
+                f"Page {self.current_page}: "
+                + (page.get("segmentation_error") or "no handwriting lines were detected.")
+            )
+
+    def _fit_page(self) -> None:
+        # The page stays fitted while the window or the panel divider is resized, until
+        # the reviewer zooms in or out.
+        self._page_fitted = True
+        self.viewer.fitInView(self.pixmap_item, Qt.KeepAspectRatio)
+
+    def _zoom(self, factor: float) -> None:
+        self._page_fitted = False
+        self.viewer.scale(factor, factor)
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 (Qt override)
+        if (
+            event.type() == QEvent.Type.Resize
+            and watched is self.viewer.viewport()
+            and self._page_fitted
+            and not self.pixmap_item.pixmap().isNull()
+        ):
+            self.viewer.fitInView(self.pixmap_item, Qt.KeepAspectRatio)
+        return super().eventFilter(watched, event)
 
     def _sync_display_scale_from_project_page(self) -> None:
         """Map stored detection coordinates to the currently displayed page image."""
@@ -1773,6 +1834,13 @@ class MainWindow(QMainWindow):
                 )
             else:
                 self.status_label.setText("Transcription completed; all results were saved.")
+            empty = self.project.pages_without_lines() if self.project else []
+            if empty:
+                pages = ", ".join(str(page) for page in empty[:12]) + (" …" if len(empty) > 12 else "")
+                self.status_label.setText(
+                    self.status_label.text()
+                    + f" No lines were found on page(s) {pages}; check them against the original."
+                )
 
     @Slot(str, str)
     def _processing_failed(self, message: str, details: str) -> None:
@@ -2698,7 +2766,9 @@ class MainWindow(QMainWindow):
         for line in self.project.marked_lines():
             marks = [(span.label, span) for span in tag_spans(line.display_text, line.annotations)]
             marks += [
-                (f"Highlight · {highlight_name(span.color)}", span)
+                # Colors from before named highlight colors existed have no name to repeat.
+                ("Highlight" if highlight_name(span.color) == "Highlight"
+                 else f"Highlight · {highlight_name(span.color)}", span)
                 for span in highlight_spans(line.display_text, line.annotations)
             ]
             for label, span in sorted(marks, key=lambda mark: mark[1].start):
@@ -2937,18 +3007,19 @@ class MainWindow(QMainWindow):
 
     def about(self) -> None:
         models = "".join(
-            f"<li><a href='{spec.url}'>{html.escape(spec.model_id)}</a> "
+            f"<p><a href='{spec.url}'>{html.escape(spec.model_id)}</a> "
             f"(revision {spec.revision[:12]}"
-            + (f", doi:{html.escape(spec.doi)}" if spec.doi else "")
-            + f")<br>{html.escape(spec.credit)}</li>"
+            + (f", DOI {html.escape(spec.doi)}" if spec.doi else "")
+            + f")<br>{html.escape(spec.credit)}</p>"
             for spec in MODEL_CATALOG
         )
         QMessageBox.about(
             self, "About KurrentScholar",
             f"<p><b>KurrentScholar {__version__}</b><br>Offline historical handwriting research "
             "assistant by Jonas Hummel and Philipp Lepold, Karlsruhe Institute of Technology "
-            "(KIT).</p>"
-            f"<p>Pinned recognition models:</p><ul>{models}</ul>"
+            f"(KIT).<br><a href='{PROJECT_URL}'>Project page</a> · "
+            f"<a href='https://doi.org/{PROJECT_DOI}'>DOI {PROJECT_DOI}</a></p>"
+            f"<p>Pinned recognition models:</p>{models}"
             "<p>The recognition models were developed and trained by Digital Humanities at the "
             "University of Bern and their collaborators, not by KurrentScholar. Please cite the "
             "model recorded in your project alongside KurrentScholar. Application and models are "

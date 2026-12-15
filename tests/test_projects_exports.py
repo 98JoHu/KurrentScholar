@@ -370,3 +370,16 @@ def test_baselines_are_stored_cascade_and_stay_compatible_with_older_projects(tm
             1, 0, BoundingBox(1, 2, 30, 4), "x", None, [], [], baseline=[(1, 5), (30, 5)]
         )
         assert reopened.line(new_id).baseline == [(1.0, 5.0), (30.0, 5.0)]
+
+
+def test_pages_without_lines_lists_failed_pages_in_order(tmp_path):
+    from kurrentscholar.projects import ProjectDatabase
+
+    source = tmp_path / "scan.pdf"
+    source.write_bytes(b"%PDF")
+    project = ProjectDatabase(tmp_path / "pages.ksproj", create=True)
+    project.set_document(source, 4)
+    project.upsert_page(3, 100, 100, 300, status="segmentation_failed", error="none found")
+    project.upsert_page(1, 100, 100, 300, status="segmentation_failed", error="none found")
+    project.upsert_page(2, 100, 100, 300)
+    assert project.pages_without_lines() == [1, 3]

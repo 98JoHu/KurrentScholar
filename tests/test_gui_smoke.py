@@ -55,9 +55,12 @@ def test_spin_box_arrow_images_exist(qtbot):
 
     from kurrentscholar.ui.main_window import MainWindow
 
-    paths = re.findall(r'url\("([^"]+)"\)', MainWindow._spin_arrow_style())
-    assert len(paths) == 4
+    style = MainWindow._spin_arrow_style()
+    paths = set(re.findall(r'url\("([^"]+)"\)', style))
+    assert len(paths) == 4  # up and down arrows, each enabled and disabled
     assert all(Path(path).is_file() for path in paths)
+    # Styled menu buttons draw no arrow of their own either.
+    assert "QToolButton::menu-indicator" in style and "QToolButton::menu-arrow" in style
 
 
 @pytest.mark.gui
@@ -786,3 +789,91 @@ def test_overview_lists_highlights_with_their_color_name(qtbot, tmp_path):
     assert dialog.table.item(0, 0).text() == "Highlight · Green"
     assert dialog.table.item(0, 1).text() == "mandatarium"
     dialog.close()
+
+
+@pytest.mark.gui
+def test_a_page_whose_line_detection_fails_does_not_end_the_run(qtbot, monkeypatch, tmp_path):
+    from PIL import Image
+
+    from kurrentscholar.constants import DEFAULT_MODEL
+    from kurrentscholar.domain import BoundingBox, RecognitionResult
+    from kurrentscholar.projects import ProjectDatabase
+    from kurrentscholar.segmentation import DetectedLine
+    from kurrentscholar.ui import main_window
+
+    source = tmp_path / "scan.tif"
+    first, second = Image.new("RGB", (400, 300), "white"), Image.new("RGB", (400, 300), "white")
+    first.save(source, save_all=True, append_images=[second])
+    project_path = tmp_path / "run.ksproj"
+    with ProjectDatabase(project_path, create=True) as project:
+        project.set_document(source, 2)
+
+    class Segmenter:
+        backend_id, version, last_deskew_angle = "fake", "1", 0.0
+
+        def __init__(self):
+            self.calls = 0
+
+        def detect_lines(self, image):
+            self.calls += 1
+            if self.calls == 1:
+                raise ValueError("unusual page")
+            return [DetectedLine(BoundingBox(10, 10, 200, 40), 0, image.crop((10, 10, 210, 50)))]
+
+    class Recognizer:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def load(self):
+            pass
+
+        def recognize_line(self, crop):
+            return RecognitionResult("Zeile", [1], [0.9], 0.9)
+
+    monkeypatch.setattr(main_window, "create_segmenter", lambda info, has_lines: Segmenter())
+    monkeypatch.setattr(main_window, "TrOCRBackend", Recognizer)
+    worker = main_window.ProcessingWorker(project_path, [0, 1], tmp_path, DEFAULT_MODEL)
+    outcomes = []
+    worker.finished.connect(lambda cancelled: outcomes.append(("finished", cancelled)))
+    worker.failed.connect(lambda message, details: outcomes.append(("failed", message)))
+    worker.run()
+
+    assert outcomes == [("finished", False)]
+    with ProjectDatabase(project_path) as project:
+        assert project.pages_without_lines() == [1]
+        assert "unusual page" in project.page(1)["segmentation_error"]
+        assert [line.machine_text for line in project.lines(2)] == ["Zeile"]
+
+
+@pytest.mark.gui
+def test_the_page_stays_fitted_on_resize_until_the_reviewer_zooms(qtbot):
+    from PySide6.QtGui import QPixmap
+
+    from kurrentscholar.ui.main_window import MainWindow
+
+    window = MainWindow(offer_model_on_startup=False)
+    qtbot.addWidget(window)
+    window.resize(900, 700)
+    window.show()
+    window.pixmap_item.setPixmap(QPixmap(1000, 1400))
+    window._fit_page()
+    small = window.viewer.transform().m11()
+    window.resize(1400, 1000)
+    qtbot.waitUntil(lambda: window.viewer.transform().m11() > small * 1.1)
+
+    window._zoom(1.2)
+    zoomed = window.viewer.transform().m11()
+    window.resize(1000, 800)
+    qtbot.wait(50)
+    assert window.viewer.transform().m11() == pytest.approx(zoomed)
+
+
+@pytest.mark.gui
+def test_highlights_in_colors_from_older_versions_are_not_named_twice(qtbot, tmp_path):
+    window, project, (line_id,) = _tag_window(qtbot, tmp_path, ["per mandatarium"])
+    project.correct_line(line_id, "per mandatarium", [
+        {"start": 4, "end": 15, "kind": "highlight", "color": "#FFF176"},
+    ])
+    window.show_tag_overview()
+    assert window._tag_overview.table.item(0, 0).text() == "Highlight"
+    window._tag_overview.close()

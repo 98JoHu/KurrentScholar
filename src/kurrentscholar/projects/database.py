@@ -293,6 +293,15 @@ class ProjectDatabase:
         ).fetchone()
         return dict(row) if row else None
 
+    def pages_without_lines(self) -> list[int]:
+        """Processed pages on which line detection found nothing or failed."""
+
+        rows = self.connection.execute(
+            "SELECT page_number FROM pages WHERE segmentation_status='segmentation_failed' "
+            "ORDER BY page_number"
+        ).fetchall()
+        return [int(row[0]) for row in rows]
+
     def upsert_page(
         self,
         page_number: int,

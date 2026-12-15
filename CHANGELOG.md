@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+- A page on which line detection fails no longer stops a multi-page transcription; the page is marked
+  and the run continues. When a run finishes, pages without any detected lines are named, and opening
+  such a page shows why.
+- The progress window now says when it is finding lines or loading the handwriting model, instead of
+  showing "Rendering page" during kraken's line detection.
+- The page now stays fitted to the viewer when the window or the panel divider is resized, until you
+  zoom in or out.
+- The welcome card of the tutorial no longer has a large empty area below its text.
+- Menu buttons (Transcribe, Highlight, Special character) show their arrow centred beside the label
+  instead of in the bottom corner.
+- Tables in the Model Manager and the tag overview no longer show dark grid lines on Windows 11; the
+  dropdown and search field match the other inputs, and the overview's first column is never narrower
+  than its title.
+- The Model Manager describes the selected model in full, shows "—" instead of "0.00 GiB" for models
+  that are not installed, and no longer breaks the DOI across lines.
+- The About box links to the project page and KurrentScholar's DOI.
+- A highlight in a color from before 1.1.5 is listed as "Highlight" instead of "Highlight · Highlight".
+
 ## 1.2.1 — 2026-12-15
 
 - Releases are now archived on Zenodo, which gives each version a citable DOI.
